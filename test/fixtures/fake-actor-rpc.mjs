@@ -47,7 +47,17 @@ function handle(value) {
     return;
   }
   if (value.type === 'get_state') {
-    response(value.id, { sessionId, sessionFile, isStreaming: active });
+    if (process.env.FAKE_RPC_EXIT_CWD === process.cwd()) {
+      process.stderr.write('private fixture startup detail\n', () => process.exit(17));
+      return;
+    }
+    response(value.id, {
+      sessionId,
+      sessionFile,
+      isStreaming: active,
+      model: { provider: cliValue('--provider') ?? 'fixture', id: cliValue('--model') ?? 'fixture' },
+      thinkingLevel: cliValue('--thinking') ?? 'off',
+    });
     return;
   }
   if (value.type === 'abort') {

@@ -16,6 +16,11 @@ interface ConfigurationRuntimeOptions {
     rootRuntime?: {
         setModel: (provider: string, modelId: string) => Promise<boolean>;
         setThinking: (level: string) => Promise<boolean>;
+        read: () => {
+            provider?: string;
+            model?: string;
+            thinking?: string;
+        };
     };
     models: () => readonly ModelDescriptor[];
     managedExtensions: () => ManagedExtensionPolicy;
@@ -32,6 +37,7 @@ export declare class AgentConfigurationCoordinator {
     private applyExtensions;
     private finishExtensionChange;
     private resolve;
+    private assertThinkingChoice;
     private notice;
 }
 export {};

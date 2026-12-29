@@ -597,6 +597,7 @@ export interface AdmitAgentInput {
 }
 export interface SchedulerCommit<T> {
   value: T;
+  changed: boolean;
   revision: number;
   warnings: readonly string[];
   affectedRecipientIds: readonly string[];

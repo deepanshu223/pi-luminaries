@@ -7,6 +7,8 @@ import { randomUUID } from 'node:crypto';
 import { estimateTokens, SessionManager } from '@earendil-works/pi-coding-agent';
 import { planContextLaunch } from '../../src/context-session.ts';
 import { LuminariesManager } from '../../src/luminaries-manager.ts';
+import { normalizeLuminariesToolCommand } from '../../src/luminaries-tools.ts';
+import { sendLuminariesToolCall } from '../../src/peer-bridge.ts';
 import { availabilityLabel, agentCard } from '../../src/command-center-card.ts';
 import { createPiSessionHost } from '../../src/pi-session-host.ts';
 import { LUMINARIES_IDENTITY } from '../../src/product-identity.ts';
@@ -25,10 +27,173 @@ function context(root, sessionFile, sessionId = 'parent-session', mode = 'tui') 
   };
 }
 
+test('a transcript continuation is confined to the same reader, target and active context across appends', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'luminaries-transcript-')));
+  let manager;
+  t.after(async () => {
+    await manager?.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const host = createPiSessionHost();
+  const sessionId = randomUUID();
+  const longText = 'Retained finding 🔎. '.repeat(900).trim();
+  const lastText = 'The last message in the initial context.';
+  const userMessage = (content) => ({ role: 'user', content, timestamp: Date.now() });
+  const sessionFile = await host.createSeededSession({
+    sessionId,
+    cwd: root,
+    sessionDir: join(root, 'sessions'),
+    messages: [userMessage(longText), userMessage(lastText)],
+  });
+  manager = new LuminariesManager({
+    cwd: root,
+    agentDir: join(root, 'profile'),
+    sessionFile,
+    sessionId,
+    sessionHost: host,
+  });
+  await manager.start();
+
+  const caller = manager.hostForParent(context(root, sessionFile, sessionId));
+  const inspect = (overrides = {}, reader = caller) =>
+    reader.execute(
+      normalizeLuminariesToolCommand(
+        'luminaries_directory',
+        { action: 'inspect', view: 'transcript', limit: 1, ...overrides },
+        randomUUID(),
+      ),
+      undefined,
+    );
+  const first = (await inspect()).details;
+  const cursor = first.page.nextCursor;
+  assert.ok(cursor);
+  assert.equal(first.transcript[0].part, 1);
+
+  const session = SessionManager.open(sessionFile, undefined, root);
+  const [firstEntry, lastEntry] = session.getBranch();
+  session.appendMessage({
+    role: 'toolResult',
+    toolCallId: 'transcript-read',
+    toolName: 'luminaries_directory',
+    content: [{ type: 'text', text: 'A later tool result.' }],
+    isError: false,
+    timestamp: Date.now(),
+  });
+  session.appendMessage(userMessage('A later user message.'));
+  const otherFile = await host.createSeededSession({
+    sessionId: randomUUID(),
+    cwd: root,
+    sessionDir: join(root, 'ordinary'),
+    messages: [userMessage('Another participant’s conversation.')],
+  });
+  const other = await manager.operatorAdoptSession(otherFile, { name: 'Other' });
+
+  const rows = [...first.transcript];
+  let next = cursor;
+  for (let i = 0; i < first.page.remaining; i++) {
+    assert.ok(next);
+    const page = (await inspect({ cursor: next })).details;
+    assert.equal(page.page.remaining, first.page.remaining - i - 1);
+    rows.push(...page.transcript);
+    next = page.page.nextCursor;
+  }
+  assert.equal(next, undefined);
+  assert.equal(rows.at(-1).text, lastText);
+  assert.equal(
+    rows
+      .slice(0, -1)
+      .map((row) => row.text)
+      .join(''),
+    longText,
+  );
+
+  const stale = { code: 'cursor_invalid', message: /Request a fresh page/ };
+  await assert.rejects(inspect({ cursor: cursor.slice(0, -2) }), stale);
+  await assert.rejects(inspect({ cursor }, manager.hostForOperator()), stale);
+  await assert.rejects(inspect({ cursor, view: 'card' }), stale);
+  await assert.rejects(inspect({ cursor, agentId: other.agentId }), stale);
+
+  session.appendCompaction('Pi summarized the earlier conversation.', lastEntry.id, 100);
+  await assert.rejects(inspect({ cursor }), stale);
+  const fresh = (await inspect({ limit: 8 })).details.transcript;
+  assert.equal(fresh[0].kind, 'notice');
+  assert.ok(fresh.every((row) => !row.text.includes('Retained finding')));
+
+  session.branch(firstEntry.id);
+  session.appendMessage(userMessage(lastText));
+  await assert.rejects(inspect({ cursor }), stale);
+});
+
 function runtimeState(store, agentId) {
   const snapshot = store.snapshot();
   return agentRuntimeState(snapshot, snapshot.agents[agentId]);
 }
+
+test('startup failure survives release for the owner without dispatching input or leaking to a sibling', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'luminaries-startup-failure-')));
+  let manager;
+  t.after(async () => {
+    await manager?.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const exitCwd = join(root, 'failed');
+  await mkdir(exitCwd);
+  manager = new LuminariesManager({
+    sessionHost: createPiSessionHost(),
+    sessionId: 'parent-session',
+    sessionFile: join(root, 'parent.jsonl'),
+    cwd: root,
+    agentDir: join(root, 'profile'),
+    invocation: { command: process.execPath, args: [resolve('test/fixtures/fake-actor-rpc.mjs')] },
+    env: { FAKE_RPC_EXIT_CWD: await realpath(exitCwd) },
+  });
+  await manager.start();
+  const spawn = async (cwd) => {
+    const result = await manager.operatorExecute('luminaries_spawn', {
+      assignment: 'Retain this work',
+      ownershipBoundary: 'Test only',
+      cwd,
+    });
+    return result.details.agent.agentId;
+  };
+  const failed = await spawn(exitCwd);
+  await waitFor(() => runtimeState(manager.store, failed) === 'needs_attention');
+  const state = manager.store.snapshot();
+  assert.equal(state.agents[failed].runtimeOwner, undefined);
+  assert.equal(manager.actors.has(failed), false);
+  const accepted = Object.values(state.mailbox).find((record) => record.recipientId === failed);
+  assert.equal(accepted?.status, 'accepted');
+  assert.equal(accepted.attemptId, undefined);
+
+  const owner = await manager.operatorExecute('luminaries_directory', {
+    action: 'inspect',
+    view: 'diagnostics',
+    agentId: failed,
+  });
+  const startup = owner.details.records.find((record) => record.kind === 'startup_failure');
+  assert.equal(startup?.agentId, failed);
+  assert.equal(startup?.code, 'runtime_start_exited');
+  assert.match(startup.message, /Pi exited.*queued work/);
+  assert.doesNotMatch(JSON.stringify(owner.details), /private fixture startup detail/);
+
+  const sibling = await spawn(root);
+  await waitFor(() => manager.actors.has(sibling));
+  const credential = manager.bridge.issue(sibling, {
+    sessionId: manager.store.snapshot().agents[sibling].sessionId,
+    generation: manager.generationId,
+  });
+  manager.bridge.bind(credential, manager.actors.get(sibling));
+  const siblingDetails = await sendLuminariesToolCall({
+    ...credential,
+    toolCallId: 'sibling-diagnostics',
+    toolName: 'luminaries_directory',
+    input: { action: 'inspect', view: 'diagnostics' },
+  });
+  assert.doesNotMatch(
+    JSON.stringify(siblingDetails.details),
+    /startup_failure|Pi exited|private fixture startup detail/,
+  );
+});
 
 test('a child input error before its RPC acknowledgement ends Working and surfaces the failure', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'luminaries-input-error-'));
@@ -953,6 +1118,14 @@ test('Root configuration validates authority and capabilities before changing ow
   const root = await mkdtemp(join(tmpdir(), 'luminaries-root-configuration-'));
   const sessionFile = join(root, 'parent.jsonl');
   const effects = [];
+  const modelCatalog = ['test-model', 'next-model', 'outside-model', 'plain-model'].map((id) => ({
+    provider: 'test-provider',
+    id,
+    contextWindow: 100_000,
+    thinkingLevels: id === 'plain-model' ? ['off'] : id === 'next-model' ? ['high'] : ['low', 'medium', 'high'],
+  }));
+  let liveModel = 'test-model';
+  let liveThinking = 'low';
   const manager = new LuminariesManager({
     sessionId: 'parent-session',
     sessionFile,
@@ -969,18 +1142,23 @@ test('Root configuration validates authority and capabilities before changing ow
       models: ['test-provider/test-model', 'test-provider/next-model', 'test-provider/plain-model'],
       thinking: ['low', 'high'],
     },
-    models: ['test-model', 'next-model', 'outside-model', 'plain-model'].map((id) => ({
+    currentHostFacts: () => ({
       provider: 'test-provider',
-      id,
-      contextWindow: 100_000,
-      reasoning: id !== 'plain-model',
-    })),
+      model: liveModel,
+      thinking: liveThinking,
+      models: modelCatalog,
+      startupPrompt: '',
+      activeToolTokens: 0,
+    }),
     setRootModel: async (provider, model) => {
       effects.push({ provider, model });
+      liveModel = model;
+      liveThinking = 'high';
       return true;
     },
     setRootThinking: async (thinking) => {
       effects.push({ thinking });
+      liveThinking = thinking;
       return true;
     },
   });
@@ -1040,8 +1218,15 @@ test('Root configuration validates authority and capabilities before changing ow
     model: 'test-provider/next-model',
   });
   assert.equal(applied.details.status, 'applied');
+  assert.equal(applied.details.effectiveConfiguration.thinking, 'high');
   assert.deepEqual(effects, [{ provider: 'test-provider', model: 'next-model' }]);
   assert.equal(manager.store.snapshot().agents[rootId].model, 'next-model');
+  assert.equal(manager.store.snapshot().agents[rootId].thinking, 'high');
+  await assert.rejects(
+    manager.operatorExecute('luminaries_control', { action: 'set_thinking', agentId: 'Root', thinking: 'low' }),
+    { code: 'configuration_refused', message: /Supported thinking levels within the grants: high\./ },
+  );
+  assert.deepEqual(effects, [{ provider: 'test-provider', model: 'next-model' }]);
   await manager.store.releaseRuntime('child', runtimeOwner, 'runtime_parked', 'configuration_test_complete');
 });
 

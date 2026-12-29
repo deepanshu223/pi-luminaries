@@ -17,7 +17,7 @@ jobs:
           - os: ubuntu-latest
             pi: '0.84.4'
           - os: windows-latest
-            pi: '1.1.0'
+            pi: '1.12.0'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -43,4 +43,4 @@ jobs:
         run: npm run test:native
         timeout-minutes: 3
         env:
-          LUMINARIES_TEST_PI: ${{ github.workspace }}/.pi/test-host/node_modules/@earendil-works/pi-coding-agent/dist/cli.js
+          LUMINARIES_TEST_PI: ${{ github.workspace }}/.pi/test-host/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js

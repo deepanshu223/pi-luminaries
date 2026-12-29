@@ -2,7 +2,7 @@
   "name": "pi-luminaries",
   "version": "0.1.3",
   "type": "module",
-  "description": "Your constellation of enduring experts for Pi",
+  "description": "Persistent subagents for Pi that discover and consult one another. Each keeps its own identity and conversation, even when you change its model.",
   "keywords": [
     "pi-package",
     "pi",
@@ -10,7 +10,12 @@
     "subagent",
     "subagents",
     "multi-agent",
-    "collaboration"
+    "collaboration",
+    "persistent-agents",
+    "persistent-subagents",
+    "agent-communication",
+    "agent-discovery",
+    "peer-to-peer"
   ],
   "license": "MIT",
   "repository": {
@@ -69,6 +74,7 @@
     "@earendil-works/pi-tui": ">=0.84.4 <2.0.0"
   },
   "devDependencies": {
+    "@earendil-works/pi-ai": "1.0.0",
     "@earendil-works/pi-coding-agent": "1.0.0",
     "@earendil-works/pi-tui": "1.0.0",
     "@types/node": "22.19.20",

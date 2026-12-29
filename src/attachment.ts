@@ -1407,6 +1407,14 @@ function parseDirectoryReset(value: unknown): AttachmentDirectoryReset {
     'extensionSources',
   ]);
   if (value.revision !== value.projection.revision) throw new Error('Attachment projection revision is inconsistent');
+  const parseLevels = (levels: unknown) => {
+    if (!isStringArray(levels)) throw new Error('Attachment thinking catalog is invalid');
+    return levels.map((item) => {
+      const level = THINKING_LEVELS.find((candidate) => candidate === item);
+      if (!level) throw new Error('Attachment thinking catalog is invalid');
+      return level;
+    });
+  };
   const models = value.models.map((model) => {
     if (
       !isRecord(model) ||
@@ -1424,12 +1432,10 @@ function parseDirectoryReset(value: unknown): AttachmentDirectoryReset {
       id: model.id,
       contextWindow: model.contextWindow,
       ...(thinkingLevel ? { thinkingLevel } : {}),
+      ...(model.thinkingLevels !== undefined ? { thinkingLevels: parseLevels(model.thinkingLevels) } : {}),
     };
   });
-  const thinkingLevels = value.thinkingLevels.map((level) => {
-    if (typeof level !== 'string') throw new Error('Attachment thinking catalog is invalid');
-    return level;
-  });
+  const thinkingLevels = parseLevels(value.thinkingLevels);
   const extensions = value.extensions.map((extension) => {
     if (!isRecord(extension) || typeof extension.specifier !== 'string' || typeof extension.source !== 'string')
       throw new Error('Attachment extension catalog is invalid');
@@ -1576,6 +1582,8 @@ function isProjectedAgent(value: unknown): value is LuminariesCommandCenterAgent
     typeof value.runtimeResident === 'boolean' &&
     (value.model === undefined || typeof value.model === 'string') &&
     (value.thinking === undefined || typeof value.thinking === 'string') &&
+    (value.thinkingGrant === undefined || isStringArray(value.thinkingGrant)) &&
+    (value.modelGrant === undefined || isStringArray(value.modelGrant)) &&
     isStringArray(value.selectedExtensions) &&
     isStringArray(value.alwaysExtensions) &&
     typeof value.extensionChangePending === 'boolean' &&

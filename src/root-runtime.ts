@@ -110,7 +110,7 @@ export class RootRuntime {
     return true;
   }
 
-  async beforeAgentStart(_prompt: string): Promise<void> {
+  async beforeAgentStart(): Promise<void> {
     this.assertOpen();
     const existing = this.liveActivation();
     if (existing) {

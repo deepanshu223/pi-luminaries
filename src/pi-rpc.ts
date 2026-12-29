@@ -75,6 +75,14 @@ export class PiRpcCommandError extends Error {
   }
 }
 
+export class PiRpcTransportError extends Error {
+  readonly kind: 'exited' | 'timeout';
+  constructor(kind: 'exited' | 'timeout', message: string) {
+    super(message);
+    this.kind = kind;
+  }
+}
+
 const UNSAFE_DIRECT_INVOCATION_EXTENSIONS = new Set(['.cmd', '.bat', '.js', '.mjs', '.cjs']);
 const GENERIC_RUNTIME_EXECUTABLES: Record<string, true> = {
   bun: true,
@@ -326,7 +334,10 @@ export class PiRpcProcess extends EventEmitter {
     child.once('exit', (code, signal) => {
       this.exited = true;
       if (!this.intentionalClose && !this.exitError)
-        this.recordFailure(new Error(`Pi RPC process exited (code=${String(code)}, signal=${String(signal)})`), false);
+        this.recordFailure(
+          new PiRpcTransportError('exited', `Pi RPC process exited (code=${String(code)}, signal=${String(signal)})`),
+          false,
+        );
       this.safeEmit('exit', { code, signal, error: this.exitError });
     });
     this.reader = attachJsonlLineReader(
@@ -378,7 +389,7 @@ export class PiRpcProcess extends EventEmitter {
           : setTimeout(() => {
               const pending = this.pending.get(id);
               if (!pending) return;
-              const error = new Error(`Pi RPC response timeout for ${String(id)}`);
+              const error = new PiRpcTransportError('timeout', `Pi RPC response timeout for ${String(id)}`);
               this.pending.delete(id);
               rejectPromise(error);
               this.recordFailure(error);
@@ -421,6 +432,10 @@ export class PiRpcProcess extends EventEmitter {
   }
   get process(): ChildProcess | undefined {
     return this.child;
+  }
+
+  get failure(): Error | undefined {
+    return this.exitError;
   }
 
   async close(timeoutMs = 2_000): Promise<void> {

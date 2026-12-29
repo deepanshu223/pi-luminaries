@@ -4,6 +4,7 @@ import { LUMINARIES_IDENTITY } from "./product-identity.js";
 import { deriveAgentHandles } from "./agent-identity.js";
 import { emitActivationCompletionState } from "./completion-policy.js";
 import { applyOfflineConfigurationState, beginLiveConfigurationState, finishLiveConfigurationState, } from "./configuration-policy.js";
+import { assertConfirmedConfigurationGranted } from "./thinking-policy.js";
 import { ControlLog, } from "./control-log.js";
 import { SchedulerStateError, assertActivationLease, absolutePath, buildActivityIndex, canContinuePastIndeterminate, finishActivationState, humanFacingText, mailboxRecordId, mailboxRecordSeq, indeterminateContinuationActivationId, isContinuableIndeterminateEvidence, nextSequence, startActivationState, assertSessionFileAvailable, bootstrapState, deepFreeze, directMailboxRecords, id, integer, mailboxActivationIds, normalizePrincipal, peerMailboxRecord, peerMailboxRecords, releaseMailboxAttemptState, requestStatus, sha256, text, } from "./scheduler-state.js";
 import { normalizeAgentMetadataPatch, updateAgentMetadata } from "./agent-directory.js";
@@ -703,9 +704,9 @@ export class SchedulerStore {
         const principal = normalizePrincipal(requestedBy);
         return this.mutate((draft) => beginLiveConfigurationState(draft, input, principal), true, signal);
     }
-    async finishLiveConfiguration(targetId, changeId, outcome) {
+    async finishLiveConfiguration(targetId, changeId, outcome, confirmed) {
         return this.mutate((draft, affectedRecipientIds) => {
-            const result = finishLiveConfigurationState(draft, targetId, changeId, outcome);
+            const result = finishLiveConfigurationState(draft, targetId, changeId, outcome, confirmed);
             if (result.changed)
                 affectedRecipientIds.add(result.value.agentId);
             return result;
@@ -926,7 +927,7 @@ export class SchedulerStore {
             return { changed: true, value: agent };
         });
     }
-    async markRuntimeReady(agentIdInput, runtimeOwnerInput, runtimePidInput) {
+    async markRuntimeReady(agentIdInput, runtimeOwnerInput, runtimePidInput, configuration) {
         const agentId = id(agentIdInput, 'agentId');
         const runtimeOwner = id(runtimeOwnerInput, 'runtimeOwner');
         const runtimePid = integer(runtimePidInput, 1, 2_147_483_647, 'runtimePid');
@@ -937,6 +938,12 @@ export class SchedulerStore {
                 agent.runtimePhase !== 'starting' ||
                 agent.runtimePid !== runtimePid)
                 throw new SchedulerStateError('runtime_owner', `Agent '${agentId}' runtime claim does not match`);
+            if (configuration) {
+                assertConfirmedConfigurationGranted(configuration, agent.capabilities);
+                agent.provider = configuration.provider;
+                agent.model = configuration.model;
+                agent.thinking = configuration.thinking;
+            }
             const seq = nextSequence(draft);
             agent.runtimePhase = 'ready';
             if (agent.pendingConfiguration?.status === 'indeterminate')
@@ -1497,6 +1504,7 @@ export class SchedulerStore {
                     const outcome = await operation(draft, affectedRecipientIds, batch);
                     if (!outcome.changed) {
                         const receipt = {
+                            changed: false,
                             value: deepFreeze(tracked.unwrap(outcome.value)),
                             revision: batch.state.revision,
                             warnings: [],
@@ -1554,6 +1562,7 @@ export class SchedulerStore {
                     const current = deepFreeze(tracked.restore());
                     const affected = deepFreeze([...affectedRecipientIds].sort());
                     const receipt = {
+                        changed: true,
                         value: deepFreeze(tracked.unwrap(outcome.value)),
                         revision: current.revision,
                         warnings: [],

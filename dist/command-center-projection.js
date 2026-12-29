@@ -571,6 +571,8 @@ function projectAgent(state, agent, records, handles, shortIds, conversationCont
         runtimeResident: !closed && (agent.parentId === null || agent.runtimeOwner !== undefined),
         ...(agent.model ? { model: agent.provider ? `${agent.provider}/${agent.model}` : agent.model } : {}),
         ...(agent.thinking ? { thinking: agent.thinking } : {}),
+        ...(agent.capabilities.thinking ? { thinkingGrant: agent.capabilities.thinking } : {}),
+        ...(agent.capabilities.models ? { modelGrant: agent.capabilities.models } : {}),
         selectedExtensions: extensionPolicy
             ? selectedManagedExtensionSpecifiers(extensionPolicy, agent.launch.extensions, agent.launch.extensionSources)
             : [],

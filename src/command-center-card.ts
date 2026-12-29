@@ -100,7 +100,7 @@ export function agentCard(agent: LuminariesCommandCenterAgent, complete = false)
   if (agent.role) fields.push({ label: 'Role', value: agent.role });
   fields.push({
     label: 'Model',
-    value: `${agent.model ?? 'Pi default model'} · thinking ${agent.thinking ?? 'Pi default'}`,
+    value: `${agent.model ?? 'Pi default model'} · thinking ${agent.thinking ?? 'Pi default'}${agent.runtimeResident && agent.state !== 'starting' ? '' : ' (saved)'}`,
   });
   if (
     agent.parentId !== null &&

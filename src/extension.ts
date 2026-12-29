@@ -2,6 +2,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { clampThinkingLevel, getSupportedThinkingLevels } from '@earendil-works/pi-ai';
 import {
   DefaultPackageManager,
   getAgentDir,
@@ -11,8 +12,13 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import { FileLeaseConflictError } from './atomic-file.ts';
 import { loadAcceptedBuild, type AcceptedBuild } from './accepted-build.ts';
-import { defaultCapabilityEnvelope, THINKING_LEVELS, type CapabilityEnvelope } from './capability-policy.ts';
-import { isLuminariesId } from './scheduler-state.ts';
+import {
+  defaultCapabilityEnvelope,
+  THINKING_LEVELS,
+  type CapabilityEnvelope,
+  type ThinkingLevel,
+} from './capability-policy.ts';
+import { isLuminariesId, isRecord } from './scheduler-state.ts';
 import { LuminariesCommandCenterController, type LuminariesUiContext } from './command-center.ts';
 import { LuminariesBridgeClient } from './luminaries-child-client.ts';
 import { LuminariesManager, luminariesStatePathForSession, type LuminariesHostFacts } from './luminaries-manager.ts';
@@ -59,7 +65,6 @@ interface LuminariesProcess extends NodeJS.Process {
 }
 const luminariesProcess = process as LuminariesProcess;
 interface ParentTurnState {
-  prompt: string;
   agentStarted: boolean;
   preparedFor?: LuminariesManager;
   startedFor?: LuminariesManager;
@@ -144,7 +149,7 @@ export default function luminariesExtension(pi: ExtensionAPI, configurationHost?
         const thinking = THINKING_LEVELS.find((candidate) => candidate === level);
         if (!thinking) return false;
         pi.setThinkingLevel(thinking);
-        return pi.getThinkingLevel() === thinking;
+        return true;
       },
       ...(build ? { acceptedBuild: build } : {}),
       sessionHost,
@@ -210,7 +215,7 @@ export default function luminariesExtension(pi: ExtensionAPI, configurationHost?
     await managerStart;
     if (manager !== current) throw new Error(`${LUMINARIES_IDENTITY.label} manager changed during startup`);
     if (parentTurn && parentTurn.preparedFor !== current) {
-      await current.parentBeforeAgentStart(parentTurn.prompt);
+      await current.parentBeforeAgentStart();
       parentTurn.preparedFor = current;
     }
     if (parentTurn?.agentStarted && parentTurn.startedFor !== current) {
@@ -492,15 +497,15 @@ export default function luminariesExtension(pi: ExtensionAPI, configurationHost?
   });
   pi.on('model_select', async (_event, context) => refreshRootHostFacts(context));
   pi.on('thinking_level_select', async (_event, context) => refreshRootHostFacts(context));
-  pi.on('before_agent_start', async (event, context) => {
-    parentTurn = { prompt: event.prompt, agentStarted: false };
+  pi.on('before_agent_start', async (_event, context) => {
+    parentTurn = { agentStarted: false };
     ownerContext = context;
     const current = manager;
     if (!current) return;
     await managerStart;
     if (manager !== current) throw new Error(`${LUMINARIES_IDENTITY.label} manager changed during startup`);
     await current.refreshRootHostFacts();
-    await current.parentBeforeAgentStart(parentTurn.prompt);
+    await current.parentBeforeAgentStart();
     parentTurn.preparedFor = current;
   });
   pi.on('agent_start', async (_event, context) => {
@@ -534,20 +539,22 @@ function parentTransport(pi: ExtensionAPI, context: ExtensionContext) {
   };
 }
 type PiModel = NonNullable<ExtensionContext['model']>;
+
+function describeModel(model: PiModel, pinnedThinking?: ThinkingLevel): ModelDescriptor {
+  const available = getSupportedThinkingLevels(model);
+  return {
+    provider: model.provider,
+    id: model.id,
+    contextWindow: model.contextWindow,
+    thinkingLevels: THINKING_LEVELS.filter((level) => available.includes(level)),
+    ...(pinnedThinking ? { thinkingLevel: clampThinkingLevel(model, pinnedThinking) } : {}),
+  };
+}
+
 function contextModels(context: ExtensionContext): readonly PiModel[] {
   return context.scopedModels.length
     ? context.scopedModels.map((entry) => entry.model)
     : context.modelRegistry.getAvailable();
-}
-function modelDescriptor(value: PiModel, pinnedThinking?: string): ModelDescriptor {
-  const thinkingLevel = THINKING_LEVELS.find((level) => level === pinnedThinking);
-  return {
-    provider: value.provider,
-    id: value.id,
-    contextWindow: value.contextWindow,
-    reasoning: value.reasoning,
-    ...(thinkingLevel ? { thinkingLevel } : {}),
-  };
 }
 function rootCapabilities(cwd: string, configuration: RootConfigurationSnapshot): CapabilityEnvelope {
   const capabilities = defaultCapabilityEnvelope(resolve(cwd), configuration.maxDepth);
@@ -562,8 +569,8 @@ function managerHostFacts(pi: ExtensionAPI, context: ExtensionContext): Luminari
     ...(current ? { provider: current.provider, model: current.id } : {}),
     thinking: pi.getThinkingLevel(),
     models: context.scopedModels.length
-      ? context.scopedModels.map((entry) => modelDescriptor(entry.model, entry.thinkingLevel))
-      : context.modelRegistry.getAvailable().map((model) => modelDescriptor(model)),
+      ? context.scopedModels.map((entry) => describeModel(entry.model, entry.thinkingLevel))
+      : context.modelRegistry.getAvailable().map((model) => describeModel(model)),
     startupPrompt: context.getSystemPrompt(),
     activeToolTokens: activeToolTokens(pi),
   };
@@ -770,7 +777,4 @@ async function hasPersistedLuminariesState(context: ExtensionContext): Promise<b
     }
   }
   return false;
-}
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
 }

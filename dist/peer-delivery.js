@@ -144,10 +144,11 @@ export class RecipientDrain {
         }
     }
     async dispatchOne(recipientId) {
-        const accepted = eligiblePeerEventsForRecipient(this.options.store.snapshot(), recipientId)[0];
+        const snapshot = this.options.store.snapshot();
+        const accepted = eligiblePeerEventsForRecipient(snapshot, recipientId)[0];
         if (!accepted)
             return false;
-        const agent = this.options.store.snapshot().agents[recipientId];
+        const agent = snapshot.agents[recipientId];
         if (agent?.attention?.kind === 'needs_attention' && !this.hasRecoveryInput(recipientId)) {
             this.quarantinedRecipients.add(recipientId);
             return false;
@@ -157,13 +158,16 @@ export class RecipientDrain {
             port = await this.options.acquirePort(recipientId);
         }
         catch (error) {
-            this.addDiagnostic(error);
-            const agent = this.options.store.snapshot().agents[recipientId];
-            if (agent?.parentId !== null && agent?.lifecycle === 'open')
+            // Child startup evidence belongs to the recipient's durable attention, not the shared log.
+            if (recipientId === snapshot.root.rootId)
+                this.addDiagnostic(error);
+            const current = this.options.store.snapshot().agents[recipientId];
+            // The startup claim may already have published attention when it was released.
+            if (current?.parentId && current.lifecycle === 'open' && (current.attention?.seq ?? 0) < snapshot.nextSeq)
                 await this.options.store
                     .setAgentAttention(recipientId, 'needs_attention', error instanceof SchedulerStateError ? error.code.slice(0, 64) : 'runtime_start_failed')
                     .catch((failure) => this.addDiagnostic(failure));
-            if (agent?.parentId !== null)
+            if (recipientId !== snapshot.root.rootId)
                 this.quarantinedRecipients.add(recipientId);
             return false;
         }

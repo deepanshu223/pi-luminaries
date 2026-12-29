@@ -69,7 +69,7 @@ export class RootRuntime {
         this.nativeTurnSequence++;
         return true;
     }
-    async beforeAgentStart(_prompt) {
+    async beforeAgentStart() {
         this.assertOpen();
         const existing = this.liveActivation();
         if (existing) {

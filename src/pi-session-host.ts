@@ -29,10 +29,27 @@ export interface PiSessionHost {
     cwd: string,
     expectedSessionId: string,
   ): Promise<{ entries: readonly unknown[]; messages: readonly unknown[] }>;
+  readTranscriptContext(
+    sessionFile: string,
+    cwd: string,
+    expectedSessionId: string,
+    boundary?: PiTranscriptBoundary,
+  ): PiTranscriptContext | undefined;
   readMessages(sessionFile: string, cwd: string, expectedSessionId: string): Promise<readonly unknown[]>;
   inspectSession(sessionFile: string): Promise<PiSessionInfo>;
   listSessions(): Promise<readonly PiSessionChoice[]>;
   forkSession(input: ForkSessionInput): Promise<PiSessionInfo>;
+}
+
+export interface PiTranscriptBoundary {
+  entryCount: number;
+  messageCount: number;
+  digest: string;
+}
+
+export interface PiTranscriptContext {
+  messages: readonly unknown[];
+  boundary: PiTranscriptBoundary;
 }
 
 export interface PiSessionInfo {
@@ -390,6 +407,8 @@ async function persistSeededPiSession(manager: SeededSessionManager): Promise<st
     'utf8',
   );
 
+  // Recent Pi creates the directory only on its first write. A fresh expert is seeded before that.
+  await mkdir(dirname(sessionFile), { recursive: true });
   let created = false;
   let handle: FileHandle;
   try {
@@ -465,6 +484,25 @@ export function createPiSessionHost(): PiSessionHost {
       return persistSeededPiSession(manager);
     },
     readContext,
+    readTranscriptContext(sessionFile, cwd, expectedSessionId, boundary) {
+      const manager = openPiSession(sessionFile, cwd, expectedSessionId);
+      const entries = manager.buildContextEntries();
+      const messages = manager.buildSessionContext().messages;
+      const entryCount = boundary?.entryCount ?? entries.length;
+      const messageCount = boundary?.messageCount ?? messages.length;
+      if (entryCount > entries.length || messageCount > messages.length) return undefined;
+
+      // Compare the CURRENT active context; rereading from an earlier leaf can resurrect compacted entries.
+      const ids = entries.slice(0, entryCount).map((entry) => entry.id);
+      const digest = createHash('sha256').update(JSON.stringify(ids)).digest('hex');
+      if (boundary) {
+        if (boundary.digest !== digest) return undefined;
+        const initialIds = new Set(ids);
+        for (const entry of entries.slice(entryCount))
+          if (entry.type === 'context_edit' && initialIds.has(entry.targetId)) return undefined;
+      }
+      return { messages: messages.slice(0, messageCount), boundary: { entryCount, messageCount, digest } };
+    },
     async readMessages(sessionFile, _cwd, expectedSessionId) {
       return (await readContext(sessionFile, _cwd, expectedSessionId)).messages;
     },

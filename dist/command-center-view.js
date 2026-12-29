@@ -331,6 +331,7 @@ export class LuminariesCommandCenterComponent {
     statusTimer;
     busy = false;
     conversationTailOffset = 0;
+    readingPosition;
     visibleMotion = false;
     disposed = false;
     toolsExpanded = false;
@@ -503,6 +504,13 @@ export class LuminariesCommandCenterComponent {
         }
         this.handleDirectory(data, projection);
         this.safeRender();
+    }
+    // Fullscreen Pi dispatches wheel events to overlays before ordinary input listeners.
+    handleMouse(event) {
+        if (event.type !== 'wheel' || !event.wheelDelta)
+            return undefined;
+        this.scrollBy(event.wheelDelta);
+        return { handled: true };
     }
     scrollBy(lines) {
         const projection = this.getProjection();
@@ -692,13 +700,29 @@ export class LuminariesCommandCenterComponent {
         }
         const maximumEditorHeight = Math.max(0, terminalRows - header.length - statusLines.length);
         if (editorLines.length > maximumEditorHeight)
-            editorLines = editorLines.slice(-maximumEditorHeight);
+            editorLines = editorLines.slice(editorLines.length - maximumEditorHeight);
         const conversationHeight = Math.max(0, terminalRows - header.length - statusLines.length - editorLines.length);
         const maximumOffset = Math.max(0, lineCount - conversationHeight);
+        // Reflow changes both the visible height and the number of wrapped lines below the reader.
+        // Anchor the top of the viewport within its Pi message, leaving tail-following views alone.
+        const position = this.readingPosition;
+        if (this.conversationTailOffset > 0 && position && (position.width !== width || position.rows !== terminalRows)) {
+            let offset = 0;
+            for (const group of this.nativeGroups) {
+                const length = group.lines?.length ?? 0;
+                if (group.message === position.message) {
+                    const firstLine = offset + Math.floor(position.fraction * length);
+                    this.conversationTailOffset = Math.max(0, maximumOffset - firstLine);
+                    break;
+                }
+                offset += length;
+            }
+        }
         const tailOffset = Math.min(this.conversationTailOffset, maximumOffset);
         const end = Math.max(0, lineCount - tailOffset);
         const start = Math.max(0, end - conversationHeight);
-        const visibleConversation = this.nativeLines(start, end);
+        this.readingPosition = undefined;
+        const visibleConversation = this.nativeLines(start, end, width, terminalRows);
         const padding = Array.from({ length: conversationHeight - visibleConversation.length }, () => '');
         return [...header, ...padding, ...visibleConversation, ...statusLines, ...editorLines];
     }
@@ -855,12 +879,14 @@ export class LuminariesCommandCenterComponent {
         }
         this.nativeLineTotal = total;
     }
-    nativeLines(start, end) {
+    nativeLines(start, end, width, rows) {
         const lines = [];
         let offset = 0;
         for (const group of this.nativeGroups) {
             const groupLines = group.lines ?? [];
             const groupEnd = offset + groupLines.length;
+            if (this.conversationTailOffset > 0 && offset <= start && start < groupEnd)
+                this.readingPosition = { width, rows, message: group.message, fraction: (start - offset) / groupLines.length };
             if (groupEnd > start && offset < end)
                 lines.push(...groupLines.slice(Math.max(0, start - offset), Math.min(groupLines.length, end - offset)));
             offset = groupEnd;
@@ -1209,6 +1235,7 @@ export class LuminariesCommandCenterComponent {
             this.runAction(() => this.actions.palette?.(agent.agentId));
     }
     returnToDirectory(preserveReceipt = false) {
+        this.readingPosition = undefined;
         this.conversationUnsubscribe?.();
         this.conversationUnsubscribe = undefined;
         this.view = 'directory';

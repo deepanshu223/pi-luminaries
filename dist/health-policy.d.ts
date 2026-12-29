@@ -12,5 +12,6 @@ export interface AgentHealth {
     reasons: readonly string[];
     observations: readonly HealthObservation[];
 }
+export declare function describeStartupFailure(code: string): string | undefined;
 /** Deterministic, transcript-free health projection. It diagnoses mechanics, never intent. */
 export declare function projectAgentHealth(state: Readonly<SchedulerState>, agent: Readonly<AgentRecord>, activityIndex?: SchedulerActivityIndex, additionalRecords?: readonly MailboxRecord[]): AgentHealth;

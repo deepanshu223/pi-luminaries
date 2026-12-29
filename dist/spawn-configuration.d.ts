@@ -8,6 +8,7 @@ export interface ModelDescriptor {
     contextWindow: number;
     reasoning?: boolean;
     thinkingLevel?: ThinkingLevel;
+    thinkingLevels?: readonly ThinkingLevel[];
 }
 export interface SpawnConfigurationInput {
     context?: ContextMode;

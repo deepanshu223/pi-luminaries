@@ -28,6 +28,8 @@ export interface LuminariesCommandCenterAgent {
     runtimeResident: boolean;
     model?: string;
     thinking?: string;
+    thinkingGrant?: readonly string[];
+    modelGrant?: readonly string[];
     selectedExtensions: readonly string[];
     alwaysExtensions: readonly string[];
     extensionChangePending: boolean;

@@ -1,5 +1,5 @@
 import type { AssistantMessageComponent, BashExecutionComponent, BranchSummaryMessageComponent, CompactionSummaryMessageComponent, CustomEditor, CustomMessageComponent, ExtensionEditorComponent, ExtensionInputComponent, ExtensionSelectorComponent, getMarkdownTheme, getSelectListTheme, KeybindingsManager, parseSkillBlock, SkillInvocationMessageComponent, ToolExecutionComponent, UserMessageComponent } from '@earendil-works/pi-coding-agent';
-import { type MarkdownTheme, type SelectListTheme, type Spacer, type Text, type TUI } from '@earendil-works/pi-tui';
+import { type MarkdownTheme, type SelectListTheme, type Spacer, type Text, type TUI, type TuiMouseEvent } from '@earendil-works/pi-tui';
 import type { LuminariesCommandCenterProjection } from './command-center-projection.ts';
 import type { LuminariesConversationUpdate } from './agent-conversations.ts';
 import { type LuminariesTerminalWidth } from './terminal-width.ts';
@@ -77,6 +77,7 @@ export declare class LuminariesCommandCenterComponent implements LuminariesCompo
     private statusTimer?;
     private busy;
     private conversationTailOffset;
+    private readingPosition?;
     private visibleMotion;
     private disposed;
     private toolsExpanded;
@@ -112,6 +113,9 @@ export declare class LuminariesCommandCenterComponent implements LuminariesCompo
     });
     render(width: number): string[];
     handleInput(data: string): void;
+    handleMouse(event: TuiMouseEvent): {
+        handled: boolean;
+    } | undefined;
     scrollBy(lines: number): void;
     invalidate(): void;
     dispose(): void;

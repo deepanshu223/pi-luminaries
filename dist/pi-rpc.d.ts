@@ -62,6 +62,10 @@ export declare class PiRpcCommandError extends Error {
     readonly command: string;
     constructor(command: string, message: string);
 }
+export declare class PiRpcTransportError extends Error {
+    readonly kind: 'exited' | 'timeout';
+    constructor(kind: 'exited' | 'timeout', message: string);
+}
 /** Build a private, fresh or exact-resume Pi RPC invocation. */
 export declare function buildPrivateSessionLaunch(options: PrivateLaunchOptions, invocation: PiInvocation): PrivateLaunch;
 /** Resolve an explicit invocation, or the exact executable/script running this Pi owner. */
@@ -101,6 +105,7 @@ export declare class PiRpcProcess extends EventEmitter {
     get stderr(): readonly string[];
     get diagnostics(): readonly string[];
     get process(): ChildProcess | undefined;
+    get failure(): Error | undefined;
     close(timeoutMs?: number): Promise<void>;
     private closeImpl;
     private write;

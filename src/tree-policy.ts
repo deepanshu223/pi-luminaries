@@ -479,6 +479,17 @@ export function setAgentCapabilities(
     const code = error instanceof CapabilityError ? error.code : 'capability_invalid';
     throw new SchedulerStateError(code, `Capability change for '${targetId}' is invalid`, { cause: error });
   }
+  if (target.runtimePhase === 'ready') {
+    const model = target.model && (target.provider ? `${target.provider}/${target.model}` : target.model);
+    if (
+      (model && !capabilityAllows(effective, 'models', model)) ||
+      (target.thinking && !capabilityAllows(effective, 'thinking', target.thinking))
+    )
+      throw new SchedulerStateError(
+        'capability_denied',
+        'The new grants exclude the running configuration. Change the settings or park this expert before narrowing its grants.',
+      );
+  }
   const before = JSON.stringify(
     Object.values(state.agents)
       .filter((agent) => agent.agentId === targetId || isStrictAncestor(state, targetId, agent.agentId))

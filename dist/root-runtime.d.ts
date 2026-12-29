@@ -41,7 +41,7 @@ export declare class RootRuntime {
         unsubscribe: () => void;
     };
     beforeAgentStartRequiresGate(): boolean;
-    beforeAgentStart(_prompt: string): Promise<void>;
+    beforeAgentStart(): Promise<void>;
     messageStart(message: unknown): Promise<void>;
     messageUpdate(event: unknown): void;
     messageEnd(message: unknown): void;

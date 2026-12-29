@@ -10,6 +10,7 @@ import {
   finishLiveConfigurationState,
   type ConfigurationInput,
 } from './configuration-policy.ts';
+import { assertConfirmedConfigurationGranted, type ConfirmedPiConfiguration } from './thinking-policy.ts';
 import {
   ControlLog,
   type ControlLogCommit,
@@ -1031,9 +1032,10 @@ export class SchedulerStore {
     targetId: string,
     changeId: string,
     outcome: 'applied' | 'refused' | 'indeterminate',
+    confirmed?: ConfirmedPiConfiguration,
   ): Promise<SchedulerCommit<AgentRecord>> {
     return this.mutate((draft, affectedRecipientIds) => {
-      const result = finishLiveConfigurationState(draft, targetId, changeId, outcome);
+      const result = finishLiveConfigurationState(draft, targetId, changeId, outcome, confirmed);
       if (result.changed) affectedRecipientIds.add(result.value.agentId);
       return result;
     });
@@ -1341,6 +1343,7 @@ export class SchedulerStore {
     agentIdInput: string,
     runtimeOwnerInput: string,
     runtimePidInput: number,
+    configuration?: ConfirmedPiConfiguration,
   ): Promise<SchedulerCommit<AgentRecord>> {
     const agentId = id(agentIdInput, 'agentId');
     const runtimeOwner = id(runtimeOwnerInput, 'runtimeOwner');
@@ -1354,6 +1357,12 @@ export class SchedulerStore {
         agent.runtimePid !== runtimePid
       )
         throw new SchedulerStateError('runtime_owner', `Agent '${agentId}' runtime claim does not match`);
+      if (configuration) {
+        assertConfirmedConfigurationGranted(configuration, agent.capabilities);
+        agent.provider = configuration.provider;
+        agent.model = configuration.model;
+        agent.thinking = configuration.thinking;
+      }
       const seq = nextSequence(draft);
       agent.runtimePhase = 'ready';
       if (agent.pendingConfiguration?.status === 'indeterminate') delete agent.pendingConfiguration;
@@ -2145,6 +2154,7 @@ export class SchedulerStore {
           const outcome = await operation(draft, affectedRecipientIds, batch);
           if (!outcome.changed) {
             const receipt = {
+              changed: false,
               value: deepFreeze(tracked.unwrap(outcome.value)),
               revision: batch.state.revision,
               warnings: [],
@@ -2197,6 +2207,7 @@ export class SchedulerStore {
           const current = deepFreeze(tracked.restore());
           const affected = deepFreeze([...affectedRecipientIds].sort());
           const receipt = {
+            changed: true,
             value: deepFreeze(tracked.unwrap(outcome.value)),
             revision: current.revision,
             warnings: [],

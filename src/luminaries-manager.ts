@@ -43,7 +43,7 @@ import {
   type LuminariesCommandCenterAgent,
   type LuminariesCommandCenterProjection,
 } from './command-center-projection.ts';
-import { PUBLIC_RESULT_BYTES, receiptWireBytes } from './public-pagination.ts';
+import { cursorError, decodeTranscriptCursor, PUBLIC_RESULT_BYTES, receiptWireBytes } from './public-pagination.ts';
 import { PeerBridgeServer, type PeerBridgeBinding, type PeerBridgeToolCall } from './peer-bridge.ts';
 import { RecipientDrain, waitForPiEvidence, type DeliveryPort, type PiInterruptAttempt } from './peer-delivery.ts';
 import type { PeerEventAuth, PeerRouteReceipt } from './peer-event-policy.ts';
@@ -937,12 +937,13 @@ export class LuminariesManager {
     const thinking = THINKING_LEVELS.find((level) => level === source.thinking);
     const configuration = await canonicalLaunchResources(
       resolveSpawnConfiguration({
-        input: { context: 'fresh', ...(model ? { model } : {}), ...(thinking ? { thinking } : {}) },
+        input: { context: 'fresh', ...(model ? { model } : {}) },
         parentCapabilities: root.capabilities,
         parentCwd: root.cwd,
         parentProvider: root.provider,
         parentModel: root.model,
-        parentThinking: root.thinking,
+        // A copied session brings a saved preference, not an explicit request to override Pi.
+        parentThinking: thinking ?? root.thinking,
         models: this.hostFacts().models,
         managedExtensions: this.managedExtensions(),
       }),
@@ -1340,11 +1341,11 @@ export class LuminariesManager {
     return this.executeForCaller(caller, command, signal, call.toolCallId, parentContext);
   }
 
-  async parentBeforeAgentStart(prompt: string): Promise<void> {
+  async parentBeforeAgentStart(): Promise<void> {
     this.assertRunning();
     if (this.rootRuntime.beforeAgentStartRequiresGate())
-      await this.recipientDrain.runRoot(() => this.rootRuntime.beforeAgentStart(prompt));
-    else await this.rootRuntime.beforeAgentStart(prompt);
+      await this.recipientDrain.runRoot(() => this.rootRuntime.beforeAgentStart());
+    else await this.rootRuntime.beforeAgentStart();
   }
   async parentAgentStart(): Promise<void> {
     this.assertRunning();
@@ -1548,6 +1549,7 @@ export class LuminariesManager {
               rootRuntime: {
                 setModel: this.options.setRootModel,
                 setThinking: this.options.setRootThinking,
+                read: () => this.hostFacts(),
               },
             }
           : {}),
@@ -2158,6 +2160,12 @@ export class LuminariesManager {
     }
     let snapshot: Readonly<SchedulerState> = inspectedTarget?.state ?? this.store.snapshot();
     if (input.action === 'list' && input.includeClosed === true) snapshot = this.snapshotWithClosedAgents();
+    if (input.action === 'inspect' && input.view === 'transcript') {
+      this.assertCaller(caller);
+      const current = this.store.snapshot();
+      if (snapshot.revision !== current.revision)
+        snapshot = current.agents[targetId] ? current : this.snapshotWithClosedAgents();
+    }
     const callerId = caller.kind === 'operator' ? undefined : caller.agentId;
     const selected = input.action === 'inspect' ? snapshot.agents[targetId] : undefined;
     const ownsSelected =
@@ -2207,10 +2215,27 @@ export class LuminariesManager {
       }
     } else if (view === 'transcript') {
       const sessionHost = this.options.sessionHost;
-      if (!sessionHost || !selected.sessionFile || !selected.sessionId)
+      const session = selected.agentId === snapshot.root.rootId ? this.requiredSession() : selected;
+      if (!sessionHost || !session.sessionFile || !session.sessionId)
         throw new SchedulerStateError('history_unavailable', 'Conversation history is unavailable');
-      const history = await sessionHost.readContext(selected.sessionFile, selected.cwd, selected.sessionId);
-      facts = { view, history };
+      const cursorScope = JSON.stringify([
+        this.generation,
+        snapshot.root.rootId,
+        caller.kind,
+        caller.agentId,
+        selected.agentId,
+        session.sessionId,
+        session.sessionFile,
+      ]);
+      const cursor = decodeTranscriptCursor(input.cursor, cursorScope);
+      const history = sessionHost.readTranscriptContext(
+        session.sessionFile,
+        session.cwd,
+        session.sessionId,
+        cursor?.boundary,
+      );
+      if (!history) throw cursorError();
+      facts = { view, history, cursorScope, cursor };
     } else {
       facts = { view };
     }
@@ -2695,11 +2720,14 @@ export class LuminariesManager {
             : outcome.status === 'saved'
               ? 'Extension selection saved. The parked collaborator will load it on its next message.'
               : `Extension selection is ${outcome.status}.`
-          : outcome.duplicate
-            ? `${PRODUCT} ${input.action} is already effective.`
-            : `${PRODUCT} ${input.action} is ${outcome.status}.`;
+          : outcome.status === 'saved'
+            ? 'Configuration saved. Pi will confirm the model and thinking level when the collaborator wakes.'
+            : outcome.duplicate && outcome.status === 'applied'
+              ? `${PRODUCT} ${input.action} is already effective.`
+              : (outcome.error ?? `${PRODUCT} ${input.action} is ${outcome.status}.`);
     const snapshot = this.store.snapshot();
-    const effective = outcome.status === 'applied' ? outcome.agent : undefined;
+    const settings = outcome.status === 'applied' || outcome.status === 'saved' ? outcome.agent : undefined;
+    const configurationField = outcome.status === 'saved' ? 'savedConfiguration' : 'effectiveConfiguration';
     return this.result(input.requestId, outcome.duplicate, content, {
       action: input.action,
       targetId,
@@ -2716,19 +2744,18 @@ export class LuminariesManager {
           }
         : {}),
       ...(outcome.error ? { error: outcome.error } : {}),
-      ...(effective
+      ...(settings
         ? {
-            effectiveConfiguration: {
-              model: effective.model
-                ? effective.provider
-                  ? `${effective.provider}/${effective.model}`
-                  : effective.model
+            [configurationField]: {
+              model: settings.model
+                ? settings.provider
+                  ? `${settings.provider}/${settings.model}`
+                  : settings.model
                 : null,
-              thinking: effective.thinking ?? null,
+              thinking: settings.thinking ?? null,
               ...(input.action === 'set_extensions'
                 ? {
-                    extensions:
-                      outcome.status === 'pending' ? [...(input.extensions ?? [])] : this.selectedExtensions(effective),
+                    extensions: this.selectedExtensions(settings),
                   }
                 : {}),
             },
@@ -3157,7 +3184,7 @@ export class LuminariesManager {
       agent: mutationAgentReceipt(snapshot, agent, duplicate ? 'already_known' : 'admitted', identity),
       admitted: true,
       startupState,
-      effectiveConfiguration: {
+      [agent.runtimePhase === 'ready' ? 'effectiveConfiguration' : 'savedConfiguration']: {
         model: agent.model ? (agent.provider ? `${agent.provider}/${agent.model}` : agent.model) : null,
         thinking: agent.thinking ?? null,
         contextMode: agent.context.mode,

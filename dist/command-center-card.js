@@ -68,7 +68,7 @@ export function agentCard(agent, complete = false) {
         fields.push({ label: 'Role', value: agent.role });
     fields.push({
         label: 'Model',
-        value: `${agent.model ?? 'Pi default model'} · thinking ${agent.thinking ?? 'Pi default'}`,
+        value: `${agent.model ?? 'Pi default model'} · thinking ${agent.thinking ?? 'Pi default'}${agent.runtimeResident && agent.state !== 'starting' ? '' : ' (saved)'}`,
     });
     if (agent.parentId !== null &&
         (agent.alwaysExtensions.length || agent.selectedExtensions.length || agent.extensionChangePending)) {

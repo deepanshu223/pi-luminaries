@@ -1,5 +1,6 @@
 import type { LuminariesDirectoryRequest } from './luminaries-tools.ts';
-import type { PiSessionHost } from './pi-session-host.ts';
+import type { PiTranscriptContext } from './pi-session-host.ts';
+import { type TranscriptCursor } from './public-pagination.ts';
 import { type ManagedExtensionPolicy } from './root-configuration.ts';
 import { type SchedulerState } from './scheduler-state.ts';
 export type DirectoryResponseFacts = {
@@ -20,7 +21,9 @@ export type DirectoryResponseFacts = {
     privatePaths: readonly string[];
 } | {
     view: 'transcript';
-    history: Awaited<ReturnType<PiSessionHost['readContext']>>;
+    history: PiTranscriptContext;
+    cursorScope: string;
+    cursor?: TranscriptCursor;
 } | {
     view: 'coordination';
     privatePaths: readonly string[];

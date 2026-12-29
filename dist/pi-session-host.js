@@ -280,6 +280,8 @@ async function persistSeededPiSession(manager) {
     const header = manager.getHeader();
     verifiedHeader(header, expectedId);
     const expected = Buffer.from([header, ...manager.getEntries()].map((record) => encodedRecord(record)).join(''), 'utf8');
+    // Recent Pi creates the directory only on its first write. A fresh expert is seeded before that.
+    await mkdir(dirname(sessionFile), { recursive: true });
     let created = false;
     let handle;
     try {
@@ -365,6 +367,27 @@ export function createPiSessionHost() {
             return persistSeededPiSession(manager);
         },
         readContext,
+        readTranscriptContext(sessionFile, cwd, expectedSessionId, boundary) {
+            const manager = openPiSession(sessionFile, cwd, expectedSessionId);
+            const entries = manager.buildContextEntries();
+            const messages = manager.buildSessionContext().messages;
+            const entryCount = boundary?.entryCount ?? entries.length;
+            const messageCount = boundary?.messageCount ?? messages.length;
+            if (entryCount > entries.length || messageCount > messages.length)
+                return undefined;
+            // Compare the CURRENT active context; rereading from an earlier leaf can resurrect compacted entries.
+            const ids = entries.slice(0, entryCount).map((entry) => entry.id);
+            const digest = createHash('sha256').update(JSON.stringify(ids)).digest('hex');
+            if (boundary) {
+                if (boundary.digest !== digest)
+                    return undefined;
+                const initialIds = new Set(ids);
+                for (const entry of entries.slice(entryCount))
+                    if (entry.type === 'context_edit' && initialIds.has(entry.targetId))
+                        return undefined;
+            }
+            return { messages: messages.slice(0, messageCount), boundary: { entryCount, messageCount, digest } };
+        },
         async readMessages(sessionFile, _cwd, expectedSessionId) {
             return (await readContext(sessionFile, _cwd, expectedSessionId)).messages;
         },

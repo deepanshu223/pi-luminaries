@@ -2,6 +2,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { CapabilityError, THINKING_LEVELS, capabilityAllows, capabilityAllowsCwd, normalizeCapabilityRequest, } from "./capability-policy.js";
 import { resolveManagedExtensionSelection } from "./root-configuration.js";
 import { LUMINARIES_IDENTITY } from "./product-identity.js";
+import { supportedThinking, thinkingChoices } from "./thinking-policy.js";
 function safeText(value, label) {
     if (value === undefined)
         return undefined;
@@ -46,16 +47,28 @@ export function resolveSpawnConfiguration(options) {
         : undefined;
     if (options.input.model && !descriptor)
         throw new CapabilityError('capability_invalid', `Model '${options.input.model}' is not available in this Pi session`);
+    const grants = options.input.grants ? normalizeCapabilityRequest(options.input.grants) : undefined;
+    if (selectedModel && grants?.models && !grants.models.includes(selectedModel.key))
+        throw new CapabilityError('capability_escalation', `Model '${selectedModel.key}' is outside the expert's grants`);
+    const levels = supportedThinking(descriptor, options.parentCapabilities.thinking).filter((level) => grants?.thinking === undefined || grants.thinking.includes(level));
+    const requestedThinking = options.input.thinking;
+    if (requestedThinking && (!descriptor || !levels.includes(requestedThinking)))
+        throw new CapabilityError('capability_invalid', `Thinking '${requestedThinking}' is unavailable for ${selectedModel?.key ?? 'the selected model'}. ${thinkingChoices(descriptor ? levels : [])}`);
+    if (descriptor && !levels.length)
+        throw new CapabilityError('capability_escalation', `Model '${selectedModel?.key}' has no thinking level within the grants.`);
     const inheritedThinking = THINKING_LEVELS.find((level) => level === options.parentThinking);
-    const thinking = options.input.thinking ??
-        descriptor?.thinkingLevel ??
-        (descriptor?.reasoning === false ? 'off' : inheritedThinking);
-    if (descriptor?.thinkingLevel && thinking !== descriptor.thinkingLevel)
-        throw new CapabilityError('capability_invalid', `Model '${selectedModel?.key ?? descriptor.id}' is pinned to thinking level '${descriptor.thinkingLevel}'`);
-    if (descriptor?.reasoning === false && thinking !== undefined && thinking !== 'off')
-        throw new CapabilityError('capability_invalid', `Model '${selectedModel?.key ?? descriptor.id}' does not reason`);
-    if (thinking && !capabilityAllows(options.parentCapabilities, 'thinking', thinking))
-        throw new CapabilityError('capability_escalation', `Thinking level '${thinking}' is outside the parent ceiling`);
+    const preferredThinking = descriptor?.thinkingLevel ?? inheritedThinking;
+    const preferenceGranted = preferredThinking &&
+        capabilityAllows(options.parentCapabilities, 'thinking', preferredThinking) &&
+        (grants?.thinking === undefined || grants.thinking.includes(preferredThinking));
+    // Pi can resolve an inherited level for the selected model; readiness checks its result.
+    let thinking = requestedThinking;
+    if (thinking === undefined) {
+        if (preferenceGranted)
+            thinking = preferredThinking;
+        else if (preferredThinking || grants?.thinking !== undefined || options.parentCapabilities.thinking !== undefined)
+            thinking = levels[0];
+    }
     const context = options.input.context ?? 'fresh';
     if (context !== 'custom' &&
         [options.input.skills, options.input.promptTemplates, options.input.themes].some((value) => value !== undefined))
@@ -105,7 +118,6 @@ export function resolveSpawnConfiguration(options) {
     const systemPrompt = safeText(options.input.systemPrompt, 'systemPrompt');
     if (systemPrompt !== undefined && context !== 'custom')
         throw new CapabilityError('capability_invalid', 'systemPrompt is valid only for custom context');
-    const grants = options.input.grants ? normalizeCapabilityRequest(options.input.grants) : undefined;
     if (grants?.tools !== undefined)
         throw new CapabilityError('capability_invalid', 'Spawn tool selection is automatic and cannot be overridden');
     if (grants?.extensions !== undefined)

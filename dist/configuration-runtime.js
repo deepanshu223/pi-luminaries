@@ -1,8 +1,10 @@
-import { validateOfflineConfigurationState } from "./configuration-policy.js";
+import { assertConfigurationAuthority, validateOfflineConfigurationState, } from "./configuration-policy.js";
+import { capabilityAllows } from "./capability-policy.js";
 import { resolveManagedExtensionSelection } from "./root-configuration.js";
 import { SchedulerStateError, } from "./scheduler-store.js";
 import { PiRpcCommandError } from "./pi-rpc.js";
 import { LUMINARIES_IDENTITY } from "./product-identity.js";
+import { assertConfirmedConfigurationGranted, confirmPiConfiguration, supportedThinking, thinkingChoices, } from "./thinking-policy.js";
 /** Owns the durable scheduler-to-live-Pi model/thinking transition and its crash boundary. */
 export class AgentConfigurationCoordinator {
     options;
@@ -11,7 +13,9 @@ export class AgentConfigurationCoordinator {
         this.options = options;
     }
     async apply(input, principal, targetId, ownerId, changeId, signal) {
-        const target = this.options.store.snapshot().agents[targetId];
+        const snapshot = this.options.store.snapshot();
+        assertConfigurationAuthority(snapshot, targetId, principal);
+        const target = snapshot.agents[targetId];
         if (!target || target.lifecycle !== 'open')
             throw new SchedulerStateError('agent_unavailable', `Agent '${targetId}' is unavailable`);
         const sourceActivationId = principal.kind === 'agent'
@@ -29,11 +33,12 @@ export class AgentConfigurationCoordinator {
                 extensionSources: configuration.extensionSources ?? [],
             }, principal, target, ownerId, input.action, sourceActivationId, signal);
         }
-        if (configuration.value === undefined)
+        const value = configuration.value;
+        if (value === undefined)
             throw new SchedulerStateError('state_invalid', 'Resolved configuration value is missing');
         const actor = this.options.actorPool.actors.get(targetId);
-        if (actor)
-            this.options.actorPool.cancelIdle(targetId);
+        if (configuration.kind === 'thinking')
+            this.assertThinkingChoice(target, input.thinking, await actor?.availableThinkingLevels());
         const rootRuntime = targetId === this.options.rootId ? this.options.rootRuntime : undefined;
         if (!actor && rootRuntime) {
             validateOfflineConfigurationState(this.options.store.snapshot(), configuration, principal);
@@ -44,29 +49,35 @@ export class AgentConfigurationCoordinator {
                 : target.thinking === configuration.value;
             if (signal?.aborted)
                 throw new SchedulerStateError('bridge_cancelled', 'The bridge operation was cancelled before owner Pi mutation');
-            let modelApplied = false;
+            const before = rootRuntime.read();
+            if (before.provider !== target.provider || before.model !== target.model || before.thinking !== target.thinking)
+                throw new SchedulerStateError('configuration_stale', 'Owner Pi settings changed. Reopen the settings to try again.');
             try {
-                let refused = false;
-                if (input.action === 'set_model') {
-                    if (!(await rootRuntime.setModel(configuration.provider ?? '', configuration.value)))
-                        refused = true;
-                    else {
-                        modelApplied = true;
-                        if (configuration.thinking && !(await rootRuntime.setThinking(configuration.thinking)))
-                            refused = true;
-                    }
+                const changingModel = configuration.kind === 'model';
+                const accepted = changingModel
+                    ? await rootRuntime.setModel(configuration.provider ?? '', value)
+                    : await rootRuntime.setThinking(value);
+                if (!accepted) {
+                    await this.notice(targetId, ownerId, changeId, 'refused', input.action, sourceActivationId);
+                    return { status: 'refused', duplicate: false, error: 'Owner Pi refused the selected configuration.' };
                 }
-                else if (!(await rootRuntime.setThinking(configuration.value)))
-                    refused = true;
-                if (refused) {
-                    const status = modelApplied ? 'indeterminate' : 'refused';
-                    const error = modelApplied
-                        ? 'Owner Pi changed model but did not confirm the requested thinking level.'
-                        : `Owner Pi refused the requested ${input.action === 'set_model' ? 'model' : 'thinking level'}.`;
-                    await this.notice(targetId, ownerId, changeId, status, input.action, sourceActivationId);
-                    return { status, duplicate: false, error };
-                }
-                const applied = await this.options.store.applyOfflineConfiguration(configuration, principal);
+                if (changingModel && configuration.thinking && !(await rootRuntime.setThinking(configuration.thinking)))
+                    throw new Error('Owner Pi changed model but did not confirm the selected thinking level.');
+                const observed = rootRuntime.read();
+                const confirmed = confirmPiConfiguration(observed.provider, observed.model, observed.thinking, {
+                    provider: changingModel ? configuration.provider : target.provider,
+                    model: changingModel ? value : target.model,
+                    thinking: changingModel ? configuration.thinking : value,
+                });
+                assertConfirmedConfigurationGranted(confirmed, target.capabilities);
+                const applied = await this.options.store.applyOfflineConfiguration({
+                    changeId,
+                    targetId,
+                    kind: 'model',
+                    provider: confirmed.provider,
+                    value: confirmed.model,
+                    thinking: confirmed.thinking,
+                }, principal);
                 await this.notice(targetId, ownerId, changeId, 'applied', input.action, sourceActivationId);
                 return { status: 'applied', duplicate: alreadyEffective, agent: applied.value };
             }
@@ -77,10 +88,13 @@ export class AgentConfigurationCoordinator {
             }
         }
         if (!actor) {
+            if (targetId === this.options.rootId)
+                throw new SchedulerStateError('runtime_unavailable', 'Owner Pi configuration is unavailable.');
             const applied = await this.options.store.applyOfflineConfiguration(configuration, principal, signal);
-            await this.notice(targetId, ownerId, changeId, 'applied', input.action, sourceActivationId);
-            return { status: 'applied', duplicate: false, agent: applied.value };
+            await this.notice(targetId, ownerId, changeId, 'saved', input.action, sourceActivationId);
+            return { status: 'saved', duplicate: !applied.changed, agent: applied.value };
         }
+        this.options.actorPool.cancelIdle(targetId);
         try {
             let begun;
             try {
@@ -97,31 +111,47 @@ export class AgentConfigurationCoordinator {
                     throw new SchedulerStateError('agent_unavailable', `Agent '${targetId}' disappeared`);
                 return { status: 'applied', duplicate: true, agent: current };
             }
-            let modelApplied = false;
+            if (!begun.changed)
+                return { status: 'pending', duplicate: true, agent: target };
+            if (begun.value.runtimeOwner !== actor.runtimeOwner) {
+                await this.options.store.finishLiveConfiguration(targetId, changeId, 'refused');
+                return { status: 'not_ready', duplicate: false };
+            }
+            let acknowledged = false;
             try {
-                if (input.action === 'set_model') {
-                    await actor.setModel(configuration.provider ?? '', configuration.value);
-                    modelApplied = true;
-                    if (configuration.thinking)
-                        await actor.setThinking(configuration.thinking);
-                }
+                const changingModel = configuration.kind === 'model';
+                if (changingModel)
+                    await actor.setModel(configuration.provider ?? '', value);
                 else
-                    await actor.setThinking(configuration.value);
-                const applied = await this.options.store.finishLiveConfiguration(targetId, changeId, 'applied');
-                await this.notice(targetId, ownerId, changeId, 'applied', input.action, sourceActivationId);
+                    await actor.setThinking(value);
+                acknowledged = true;
+                if (changingModel && configuration.thinking)
+                    await actor.setThinking(configuration.thinking);
+                const observed = await actor.confirmConfiguration({
+                    provider: changingModel ? configuration.provider : target.provider,
+                    model: changingModel ? value : target.model,
+                    thinking: changingModel ? configuration.thinking : value,
+                });
+                const applied = await this.options.store.finishLiveConfiguration(targetId, changeId, 'applied', observed);
+                await this.notice(targetId, ownerId, changeId, 'applied', input.action, sourceActivationId).catch(this.options.onDiagnostic);
                 return { status: 'applied', duplicate: false, agent: applied.value };
             }
             catch (error) {
-                const known = error instanceof PiRpcCommandError && !modelApplied;
-                const status = known ? 'refused' : 'indeterminate';
-                await this.options.store.finishLiveConfiguration(targetId, changeId, status);
-                await this.notice(targetId, ownerId, changeId, status, input.action, sourceActivationId);
-                if (!known) {
-                    actor.requireRecovery();
+                if (!acknowledged && error instanceof PiRpcCommandError) {
+                    await this.options.store.finishLiveConfiguration(targetId, changeId, 'refused');
+                    await this.notice(targetId, ownerId, changeId, 'refused', input.action, sourceActivationId);
+                    return { status: 'refused', duplicate: false, error: error.message };
+                }
+                actor.requireRecovery();
+                try {
+                    await this.options.store.finishLiveConfiguration(targetId, changeId, 'indeterminate');
+                }
+                finally {
                     await this.options.actorPool.closeAgent(targetId).catch(this.options.onDiagnostic);
                 }
+                await this.notice(targetId, ownerId, changeId, 'indeterminate', input.action, sourceActivationId);
                 return {
-                    status,
+                    status: 'indeterminate',
                     duplicate: false,
                     error: error instanceof Error ? error.message : String(error),
                 };
@@ -208,31 +238,40 @@ export class AgentConfigurationCoordinator {
             const descriptor = this.options.models().find((model) => model.provider === provider && model.id === value);
             if (!descriptor)
                 throw new SchedulerStateError('model_unavailable', `Model '${input.model}' is unavailable`);
-            if (descriptor.reasoning === false && descriptor.thinkingLevel && descriptor.thinkingLevel !== 'off')
-                throw new SchedulerStateError('model_unavailable', `Model '${input.model}' has inconsistent thinking metadata`);
+            if (!capabilityAllows(target.capabilities, 'models', input.model))
+                throw new SchedulerStateError('capability_denied', `Model '${input.model}' is outside the effective ceiling`);
+            const levels = supportedThinking(descriptor, target.capabilities.thinking);
+            if (!levels.length)
+                throw new SchedulerStateError('capability_denied', `Model '${input.model}' has no thinking level within the grants. ${thinkingChoices(levels)}`);
             return {
                 changeId,
                 targetId,
                 kind: 'model',
                 value,
                 provider,
-                ...(descriptor.thinkingLevel
-                    ? { thinking: descriptor.thinkingLevel }
-                    : descriptor.reasoning === false
-                        ? { thinking: 'off' }
-                        : {}),
+                ...(descriptor.thinkingLevel ? { thinking: descriptor.thinkingLevel } : {}),
             };
         }
         if (input.action !== 'set_thinking' || !input.thinking)
             throw new SchedulerStateError('input_invalid', 'Thinking change requires thinking');
+        return {
+            changeId,
+            targetId,
+            kind: 'thinking',
+            value: input.thinking,
+            expectedModel: { provider: target.provider, model: target.model },
+        };
+    }
+    assertThinkingChoice(target, requested, liveLevels) {
         const descriptor = this.options
             .models()
             .find((model) => model.provider === target.provider && model.id === target.model);
-        if (descriptor?.reasoning === false && input.thinking !== 'off')
-            throw new SchedulerStateError('configuration_refused', `The active model does not support reasoning`);
-        if (descriptor?.thinkingLevel && descriptor.thinkingLevel !== input.thinking)
-            throw new SchedulerStateError('configuration_refused', `The active model requires thinking level '${descriptor.thinkingLevel}'`);
-        return { changeId, targetId, kind: 'thinking', value: input.thinking };
+        const metadata = liveLevels === undefined ? descriptor : { ...descriptor, thinkingLevels: liveLevels };
+        const levels = metadata ? supportedThinking(metadata, target.capabilities.thinking) : [];
+        if (!requested || !levels.includes(requested))
+            throw new SchedulerStateError(requested && !capabilityAllows(target.capabilities, 'thinking', requested)
+                ? 'capability_denied'
+                : 'configuration_refused', `Thinking '${requested}' is unavailable for the selected model. ${thinkingChoices(levels)}`);
     }
     async notice(targetId, ownerId, changeId, outcome, action, sourceActivationId) {
         if (!sourceActivationId)

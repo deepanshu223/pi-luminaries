@@ -7,10 +7,12 @@ import { LUMINARIES_IDENTITY } from './product-identity.ts';
 import {
   PiRpcCommandError,
   PiRpcProcess,
+  PiRpcTransportError,
   buildPrivateSessionLaunch,
   type CancelledExtensionUiRequest,
   type PiInvocation,
   type PiRpcLimits,
+  type PiState,
   type RpcResponse,
 } from './pi-rpc.ts';
 import type { DeliveryPort, PiDeliveryAttempt, PiInterruptAttempt, PiTurnSettlement } from './peer-delivery.ts';
@@ -18,6 +20,8 @@ import { processAlive } from './process-liveness.ts';
 import { validatePhysicalSessionNamespace } from './private-path-policy.ts';
 import { SchedulerStateError, SchedulerStore, type PeerDispatchPlan } from './scheduler-store.ts';
 import { agentRuntimeState, directMailboxRecords, isRecord } from './scheduler-state.ts';
+import { THINKING_LEVELS, type ThinkingLevel } from './capability-policy.ts';
+import { confirmPiConfiguration, type ConfirmedPiConfiguration } from './thinking-policy.ts';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const CLOSE_DEADLINE_MS = 5_000;
@@ -55,6 +59,20 @@ interface RuntimeTurn {
   abortSeen: boolean;
 }
 
+interface PrivateSessionIdentity {
+  sessionFile: string;
+  sessionId: string;
+  privateSessionDir: string;
+}
+
+function confirmedState(
+  state: PiState,
+  expected?: Parameters<typeof confirmPiConfiguration>[3],
+): ConfirmedPiConfiguration {
+  const model = isRecord(state.model) ? state.model : undefined;
+  return confirmPiConfiguration(model?.provider, model?.id, state.thinkingLevel, expected);
+}
+
 function deferred<T>(): Deferred<T> {
   let resolveValue: (value: T) => void = () => undefined;
   const promise = new Promise<T>((resolve) => {
@@ -65,6 +83,21 @@ function deferred<T>(): Deferred<T> {
 
 function errorOf(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
+}
+
+function startupFailure(error: unknown, rpc: PiRpcProcess | undefined, checkingState: boolean): SchedulerStateError {
+  if (error instanceof SchedulerStateError) return error;
+  if (error instanceof PiRpcTransportError && error.kind === 'timeout')
+    return new SchedulerStateError('runtime_start_state_timeout', 'Pi did not answer the initial RPC state request');
+  const child = rpc?.process;
+  if (
+    (error instanceof PiRpcTransportError && error.kind === 'exited') ||
+    (child && (child.exitCode !== null || child.signalCode !== null))
+  )
+    return new SchedulerStateError('runtime_start_exited', 'Pi exited before RPC readiness');
+  return checkingState
+    ? new SchedulerStateError('runtime_start_state_invalid', 'Pi did not confirm a usable private session over RPC')
+    : new SchedulerStateError('runtime_start_failed', 'The Pi process could not be launched');
 }
 
 function recordOf(value: unknown): Record<string, unknown> | undefined {
@@ -87,6 +120,7 @@ export class DurablePiActor implements DeliveryPort {
   readonly sessionFile: string;
   readonly runtimeOwner: string;
   private readonly rpc: PiRpcProcess;
+  private readonly session: PrivateSessionIdentity;
   private readonly timeoutMs: number;
   private readonly boundaries = new ModelBoundaryTracker();
   private readonly activeToolEvents = new Map<string, unknown>();
@@ -104,10 +138,16 @@ export class DurablePiActor implements DeliveryPort {
   private pendingInput?: { response: Promise<RpcResponse>; failure?: PiRpcCommandError };
   private queueReset?: Promise<void>;
 
-  private constructor(options: DurablePiActorOptions, rpc: PiRpcProcess, sessionFile: string, runtimeOwner: string) {
+  private constructor(
+    options: DurablePiActorOptions,
+    rpc: PiRpcProcess,
+    session: PrivateSessionIdentity,
+    runtimeOwner: string,
+  ) {
     this.agentId = options.agentId;
     this.rpc = rpc;
-    this.sessionFile = sessionFile;
+    this.session = session;
+    this.sessionFile = session.sessionFile;
     this.runtimeOwner = runtimeOwner;
     this.timeoutMs = options.requestTimeoutMs ?? DEFAULT_TIMEOUT_MS;
     rpc.on('event', (event) => this.captureRpcEvent(event));
@@ -199,6 +239,7 @@ export class DurablePiActor implements DeliveryPort {
     if (!runtimeOwner)
       throw new SchedulerStateError('runtime_owner', `Agent '${agent.agentId}' runtime claim has no owner token`);
     let rpc: PiRpcProcess | undefined;
+    let checkingState = false;
     try {
       const launch = buildPrivateSessionLaunch(
         {
@@ -207,9 +248,9 @@ export class DurablePiActor implements DeliveryPort {
           sessionFile: agent.sessionFile,
           cwd: agent.cwd,
           agentId: agent.agentId,
-          model: agent.model,
-          thinking: agent.thinking,
-          provider: agent.provider ?? options.provider,
+          model: claim.value.model,
+          thinking: claim.value.thinking,
+          provider: claim.value.provider ?? options.provider,
           extension: options.extension,
           tools: agent.capabilities.tools,
           extensions: agent.launch.extensions,
@@ -233,22 +274,28 @@ export class DurablePiActor implements DeliveryPort {
       if (!childPid)
         throw new SchedulerStateError('runtime_start_failed', `Agent '${agent.agentId}' child PID is unavailable`);
       await options.store.markRuntimeSpawned(agent.agentId, runtimeOwner, childPid);
-      const state = await rpc.getState(
-        { sessionId: agent.sessionId, privateSessionDir: agent.sessionDir, sessionFile: agent.sessionFile },
-        timeoutMs,
-      );
+      checkingState = true;
+      const session = {
+        sessionId: agent.sessionId,
+        privateSessionDir: agent.sessionDir,
+        sessionFile: agent.sessionFile,
+      };
+      const state = await rpc.getState(session, timeoutMs);
       if (state.isStreaming === true)
         throw new SchedulerStateError('recovery_required', `Agent '${agent.agentId}' is already streaming`);
       if (state.sessionFile !== agent.sessionFile)
         throw new SchedulerStateError('session_invalid', `Agent '${agent.agentId}' opened a different private session`);
-      await options.store.markRuntimeReady(agent.agentId, runtimeOwner, childPid);
-      return new DurablePiActor(options, rpc, agent.sessionFile, runtimeOwner);
+      const configuration = confirmedState(state, { provider: claim.value.provider, model: claim.value.model });
+      await options.store.markRuntimeReady(agent.agentId, runtimeOwner, childPid, configuration);
+      if (rpc.failure) throw rpc.failure;
+      return new DurablePiActor(options, rpc, session, runtimeOwner);
     } catch (error) {
+      const failure = startupFailure(error, rpc, checkingState);
       await rpc?.close(2_000).catch(() => undefined);
       await options.store
-        .releaseRuntime(agent.agentId, runtimeOwner, 'needs_attention', 'runtime_start_failed')
+        .releaseRuntime(agent.agentId, runtimeOwner, 'needs_attention', failure.code)
         .catch(() => undefined);
-      throw error;
+      throw failure;
     }
   }
 
@@ -316,6 +363,23 @@ export class DurablePiActor implements DeliveryPort {
   async setThinking(level: string): Promise<void> {
     if (this.current) throw new SchedulerStateError('writer_busy', `Agent '${this.agentId}' is active`);
     await this.request({ type: 'set_thinking_level', level });
+  }
+
+  async availableThinkingLevels(): Promise<readonly ThinkingLevel[]> {
+    const { data } = await this.request({ type: 'get_available_thinking_levels' });
+    if (!isRecord(data) || !Array.isArray(data.levels))
+      throw new SchedulerStateError(
+        'runtime_configuration_unconfirmed',
+        'Pi did not report supported thinking levels.',
+      );
+    const levels: unknown[] = data.levels;
+    return THINKING_LEVELS.filter((level) => levels.includes(level));
+  }
+
+  async confirmConfiguration(
+    expected: Parameters<typeof confirmPiConfiguration>[3],
+  ): Promise<ConfirmedPiConfiguration> {
+    return confirmedState(await this.rpc.getState(this.session, this.timeoutMs), expected);
   }
 
   requireRecovery(): void {

@@ -19,13 +19,18 @@ test(
         }
       },
     });
+    await pi.rpc.request({ type: 'set_model', provider: 'luminaries-test', modelId: 'reasoning' });
+    await pi.rpc.request({ type: 'set_thinking_level', level: 'high' });
+    assert.equal((await pi.rpc.request({ type: 'get_state' })).data.thinkingLevel, 'high');
     const spawned = await pi.tool('luminaries_spawn', {
       name: 'Vega',
+      model: 'luminaries-test/scripted',
       assignment: 'Remember the blue notebook.',
       ownershipBoundary: 'Test only',
     });
     const id = spawned.agent.agentId;
     await pi.wait(() => firstTurn);
+    assert.equal(pi.agent(id).thinking, 'off', 'A non-reasoning child cannot use the inherited high level');
     const [descriptor] = await discoverAttachmentDescriptors(pi.profile, pi.root);
     const observer = await LuminariesAttachmentClient.connect(descriptor.descriptorPath);
     t.after(() => observer.close());
@@ -42,7 +47,13 @@ test(
       t.signal,
     );
     await pi.tool('luminaries_control', { action: 'set_model', agentId: id, model: 'luminaries-test/reasoning' });
-    await pi.tool('luminaries_control', { action: 'set_thinking', agentId: id, thinking: 'high' });
+    const live = await pi.tool('luminaries_control', { action: 'set_thinking', agentId: id, thinking: 'medium' });
+    assert.equal(live.effectiveConfiguration.thinking, 'medium');
+    await assert.rejects(
+      pi.client.operatorExecute('luminaries_control', { action: 'set_thinking', agentId: id, thinking: 'max' }),
+      /supported.*medium/i,
+    );
+    assert.equal(pi.agent(id).thinking, 'medium');
     await pi.client.operatorSetCapacity(2);
     await pi.client.operatorSetDepth(2);
     await observer.close();
@@ -54,6 +65,13 @@ test(
     assert.equal(expert().state, 'runtime_parked');
     assert.equal(pi.client.commandCenterProjection().capacity.limit, 2);
     assert.equal(pi.client.commandCenterProjection().configuration.maxDepth, 2);
+    const saved = await resumed.operatorExecute('luminaries_control', {
+      action: 'set_thinking',
+      agentId: id,
+      thinking: 'high',
+    });
+    assert.equal(saved.details.status, 'saved');
+    assert.equal(expert().state, 'runtime_parked');
     await resumed.operatorInput(id, 'Continue after restart.', 'auto');
     const continued = await pi.wait(() =>
       pi.calls.find((call) => textOf(call.messages.at(-1)).includes('Continue after restart.')),

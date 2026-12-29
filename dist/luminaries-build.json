@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "3dd7e3a0151946819c4ed370f9db47312d406fc95132d596f743dbd55f2f5233",
+  "buildId": "3f89e632245e65d358be6b638605d260f7fcb8e072d66a0126521b954377db56",
   "files": [
     {
       "path": "dist/accepted-build.js",
@@ -12,7 +12,7 @@
     },
     {
       "path": "dist/actor-runtime.js",
-      "sha256": "1710328d031e831496292bfa8ab5c288f018e7522b050653f7cae32064b659f3"
+      "sha256": "139e56ac5a6730d692bd6ddc9278b94f023a0fb925fd1a3ba1bcd2cf9b3160b1"
     },
     {
       "path": "dist/agent-conversations.js",
@@ -36,7 +36,7 @@
     },
     {
       "path": "dist/attachment.js",
-      "sha256": "4b095e018df316473b1343cedb15386a7471877e2e3a61a4874946036615f8cb"
+      "sha256": "d3be7b3cef54973c0436dc856c23fdc414608f00eb693ef63384a71be774f28d"
     },
     {
       "path": "dist/bounded-response.js",
@@ -56,19 +56,19 @@
     },
     {
       "path": "dist/command-center-card.js",
-      "sha256": "653cd8a369202a8e72f5d51d2995c71f0c7205fa148132f6fe0593a7d937e4ec"
+      "sha256": "c23eeb2aac3bea79ea21c71877cedb58ad4407a1aac41aec0c5dbe76107f0e34"
     },
     {
       "path": "dist/command-center-projection.js",
-      "sha256": "619ff811943ed0756c25bd30de794bf7aef9b9011e639dfe14df21f29b1857c1"
+      "sha256": "588fe666bfb60b329af5f222b67ca905163b25dcb0813306df0f9b49d8b110e9"
     },
     {
       "path": "dist/command-center-view.js",
-      "sha256": "88583a5ba5e28db628e796452032bba4b22d7c919770b6980459a0bd84790252"
+      "sha256": "f98c8d690f94d72c399ff69870dcccdcf5439813763a25327ca6fef3d4f1bc55"
     },
     {
       "path": "dist/command-center.js",
-      "sha256": "603dc7c48034b398791c0fedf519d33cf741520e22c77f85efe09569c21ff09d"
+      "sha256": "418da276072c5457779501b4df1eb96c787dabaaff59aed828bb624d8cbe731f"
     },
     {
       "path": "dist/completion-policy.js",
@@ -76,11 +76,11 @@
     },
     {
       "path": "dist/configuration-policy.js",
-      "sha256": "00bea8eaf5958972945ad9ae26ed99dfa9590e670abd0ec2af77e05cf779e4fa"
+      "sha256": "fa4d47fb207bb23972fb70d6cd909546592c23305201b8d38704f34d6deb3e5e"
     },
     {
       "path": "dist/configuration-runtime.js",
-      "sha256": "597239f5d3d2fc833b23e673fb167b1c369b3ba3ebebfbbdf79f757a1895fea8"
+      "sha256": "6ab6ace09f91ba9f6b12d6d765d3a0202ca4e96b08e0c7bfaf14996c150a4392"
     },
     {
       "path": "dist/context-session.js",
@@ -100,7 +100,7 @@
     },
     {
       "path": "dist/directory-response.js",
-      "sha256": "aa68d75263794b3a61d431861b6d5a0c0f3351e79fa0af61100eef529c4f0c91"
+      "sha256": "7246be76231d53007284a51abd36d60e35838aac5b9555539487eaa66420938d"
     },
     {
       "path": "dist/display-sanitizer.js",
@@ -108,11 +108,11 @@
     },
     {
       "path": "dist/extension.js",
-      "sha256": "57127d80a60bbfd31f91c3f894840e77c94933ba6afd948bb0c9f356ffab6444"
+      "sha256": "ff46dfcec5ddcc47cbb7cafb70f97335fd085dbd6413f83d743de59aaa924af8"
     },
     {
       "path": "dist/health-policy.js",
-      "sha256": "7c307a42e6034b3028d08df90fac6fd76950bfbced452bdabaf31e2b59cd95bf"
+      "sha256": "e7c68ddc32e3c0a729bc0aa976c73cb49126179ad5eed5898b3ad1429f4c2b14"
     },
     {
       "path": "dist/identifiers.js",
@@ -128,7 +128,7 @@
     },
     {
       "path": "dist/luminaries-manager.js",
-      "sha256": "0421d2954012cf3e1d38ba0d21ff349f55056a949ae77bfb02c24a5d84a97d07"
+      "sha256": "2340919ec7b45d1af50f9dfad988c841c26b6eca7c1c48ad7afed481f4509f53"
     },
     {
       "path": "dist/luminaries-tools.js",
@@ -148,7 +148,7 @@
     },
     {
       "path": "dist/peer-delivery.js",
-      "sha256": "ecc8c530830bb20d3031f6958bd81489024590fd0df9ec166587d04eaef4e6a1"
+      "sha256": "ad1df10d2af351a275b92c66e464030dfa1c906c88e7dd0bd32527b26e59aefe"
     },
     {
       "path": "dist/peer-event-policy.js",
@@ -160,11 +160,11 @@
     },
     {
       "path": "dist/pi-rpc.js",
-      "sha256": "83e8a38e7c546a0503f722749befde76b68839dcee830bc0a0f22b4aa5c76338"
+      "sha256": "375c976d66970a858506c1f6c8f3963692814fb11dd03a2cb056b6c09a16cf53"
     },
     {
       "path": "dist/pi-session-host.js",
-      "sha256": "4fce88da6c7f84d0cc1eff020b1b540b77b8b5f11f92871b71d2bfbadff692c3"
+      "sha256": "61f78da15fef89d60ed8f4425ea4b218587da2a394e624b5e547758b1a86e223"
     },
     {
       "path": "dist/private-path-policy.js",
@@ -180,7 +180,7 @@
     },
     {
       "path": "dist/public-pagination.js",
-      "sha256": "e9bec38a3606b93024e25442e7d5b5396b92237c9438a627e60a0fcda4f8be0f"
+      "sha256": "22dbe368f253e27eb5a5dc42a9c278e22fedad420ecf90e595ad1d01cbfe6ca3"
     },
     {
       "path": "dist/request-deadlines.js",
@@ -196,7 +196,7 @@
     },
     {
       "path": "dist/root-runtime.js",
-      "sha256": "8a3907ac9d7121b2e29ba11a777c8be0b31e016ec5c537a9cb4798be7403139a"
+      "sha256": "2cba5be6e865310e2237785ab87380a7476ada0aefbc35714afbfe96519c82fc"
     },
     {
       "path": "dist/scheduler-state-validation.js",
@@ -208,11 +208,11 @@
     },
     {
       "path": "dist/scheduler-store.js",
-      "sha256": "3679afc7d3f4c2476d9c6fc582f6a1b406ae4cf8b5a839e266315438f725813f"
+      "sha256": "0e917a69e7e96ab5617617becc14264c67da2046f22497a0bfcdaf4eff27ada4"
     },
     {
       "path": "dist/spawn-configuration.js",
-      "sha256": "b55d5fe42e0392f2e01780bbea17f2b1b40a5a3643b6f46269f223b8b6d16d2a"
+      "sha256": "f0d3b20ab01b6f083bc89a16355ac5dc559dc3ec81e3543f482d9ee6838191f6"
     },
     {
       "path": "dist/supervision.js",
@@ -227,8 +227,12 @@
       "sha256": "e147c7664c6aa13780c53db2f040938a970fc1dd5a045ecbd0d4ed8a9d071439"
     },
     {
+      "path": "dist/thinking-policy.js",
+      "sha256": "5cf646d5403784661dc09625a4b734548e2c007a20d5be8d5353387a41c0b593"
+    },
+    {
       "path": "dist/tree-policy.js",
-      "sha256": "a09d4208a1b7a9424f442142a76a5edd35d4c90966a89177798d43d72b054148"
+      "sha256": "3d569a1b93beacf9f700e0c0fad3d888ac8b0ad6ab985e743dc7d875e076978e"
     },
     {
       "path": "dist/watch-policy.js",

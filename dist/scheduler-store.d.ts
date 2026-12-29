@@ -1,5 +1,6 @@
 import type { CapabilityRequest } from './capability-policy.ts';
 import { type ConfigurationInput } from './configuration-policy.ts';
+import { type ConfirmedPiConfiguration } from './thinking-policy.ts';
 import { type ActivationRecord, type ActivationState, type DirectControlAction, type DirectControlRecord, type DirectControlStatus, type AdmitAgentInput, type AgentConfigurationChange, type AgentMetadataPatch, type AgentRecord, type AgentRuntimeState, type PeerEventMode, type PeerEventRecord, type SchedulerBootstrap, type SchedulerCommit, type SchedulerPrincipal, type SchedulerStartup, type SchedulerState, type WatchRecord, type MailboxRecord } from './scheduler-state.ts';
 import { type RootPolicyInput } from './tree-policy.ts';
 import { type SystemEventInput } from './system-event-policy.ts';
@@ -106,7 +107,7 @@ export declare class SchedulerStore {
     setAgentCapabilities(targetIdInput: string, request: CapabilityRequest, requestedBy: SchedulerPrincipal, signal?: AbortSignal): Promise<SchedulerCommit<AgentRecord>>;
     applyOfflineConfiguration(input: ConfigurationInput, requestedBy: SchedulerPrincipal, signal?: AbortSignal): Promise<SchedulerCommit<AgentRecord>>;
     beginLiveConfiguration(input: ConfigurationInput, requestedBy: SchedulerPrincipal, signal?: AbortSignal): Promise<SchedulerCommit<AgentConfigurationChange | undefined>>;
-    finishLiveConfiguration(targetId: string, changeId: string, outcome: 'applied' | 'refused' | 'indeterminate'): Promise<SchedulerCommit<AgentRecord>>;
+    finishLiveConfiguration(targetId: string, changeId: string, outcome: 'applied' | 'refused' | 'indeterminate', confirmed?: ConfirmedPiConfiguration): Promise<SchedulerCommit<AgentRecord>>;
     updateAgentMetadata(targetIdInput: string, patchInput: AgentMetadataPatch, requestedBy: SchedulerPrincipal, signal?: AbortSignal): Promise<SchedulerCommit<AgentRecord>>;
     closeAgent(targetIdInput: string, requestedBy: SchedulerPrincipal, options?: {
         subtree?: boolean;
@@ -119,7 +120,7 @@ export declare class SchedulerStore {
     bindSession(agentIdInput: string, sessionFileInput: string): Promise<SchedulerCommit<AgentRecord>>;
     claimRuntime(agentIdInput: string, managerPidInput: number, hostnameInput: string): Promise<SchedulerCommit<AgentRecord>>;
     markRuntimeSpawned(agentIdInput: string, runtimeOwnerInput: string, runtimePidInput: number): Promise<SchedulerCommit<AgentRecord>>;
-    markRuntimeReady(agentIdInput: string, runtimeOwnerInput: string, runtimePidInput: number): Promise<SchedulerCommit<AgentRecord>>;
+    markRuntimeReady(agentIdInput: string, runtimeOwnerInput: string, runtimePidInput: number, configuration?: ConfirmedPiConfiguration): Promise<SchedulerCommit<AgentRecord>>;
     releaseRuntime(agentIdInput: string, runtimeOwnerInput: string, runtimeState: Exclude<AgentRuntimeState, 'running' | 'waiting' | 'starting'>, kind?: string): Promise<SchedulerCommit<AgentRecord>>;
     markAgentContinuedAfterIndeterminate(agentIdInput: string, requestedBy: SchedulerPrincipal): Promise<SchedulerCommit<AgentRecord>>;
     setAgentAttention(agentIdInput: string, attention: 'failed' | 'needs_attention', code: string): Promise<SchedulerCommit<AgentRecord>>;

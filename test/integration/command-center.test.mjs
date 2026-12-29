@@ -676,7 +676,7 @@ async function controllerFixture(t, host = {}, mode = 'regular') {
   };
   const controller = new LuminariesCommandCenterController(async () => nativeModule());
   t.after(() => controller.dispose());
-  controller.attach(context, {
+  const manager = {
     commandCenterProjection: () => state.projection,
     onCommandCenterChange(listener) {
       state.publish = listener;
@@ -684,13 +684,16 @@ async function controllerFixture(t, host = {}, mode = 'regular') {
     },
     operatorClosedHistory: async () => ({ revision: 1, agents: [], archivedCount: 0 }),
     ...host,
-  });
+  };
+  controller.attach(context, manager);
   const opened = controller.open(context);
   await new Promise((done) => setImmediate(done));
   return {
     state,
     tui,
     controller,
+    context,
+    manager,
     opened,
     async choose(value) {
       const dialog = state.dialog;
@@ -796,6 +799,42 @@ test('busy configuration is blocked and a multiline card survives save and reope
   const reopened = await SchedulerStore.open({ statePath: store.statePath });
   t.after(() => reopened.close());
   assert.equal(reopened.snapshot().agents.child.expertCard.focus.value, 'First finding\nSecond finding');
+});
+
+test('background Root tools preserve the dashboard and new experts appear without losing selection', async (t) => {
+  for (const mode of ['regular', 'fullscreen']) {
+    const { state, controller, context, manager, opened, key } = await controllerFixture(t, {}, mode);
+    await key('i');
+    controller.attach({ ...context, ui: { ...context.ui } }, manager);
+    state.projection = projectionWith([
+      ...state.projection.directory,
+      agent('new-child', 'root', 1, 'Altair', 'working'),
+    ]);
+    state.publish(state.projection);
+    await new Promise((done) => setImmediate(done));
+    const details = state.component.render(80).join('\n');
+    assert.match(details, /Vega/u);
+    assert.match(details, /Esc close details/u, 'The selected expert card stays open');
+    await key('\x1b');
+    assert.equal(typeof state.mouse, 'function', 'Leaving the card returns to a live directory');
+    assert.match(state.component.render(80).join('\n'), /Altair/u, 'The new expert is visible in the directory');
+    controller.attach(context, { ...manager });
+    await opened;
+    assert.equal(state.mouse, undefined, 'Changing the owning constellation still closes the old dashboard');
+    controller.attach(context, manager);
+    const previousComponent = state.component;
+    const reopening = controller.open(context);
+    controller.attach({ ...context, ui: { ...context.ui } }, manager);
+    await new Promise((done) => setImmediate(done));
+    assert.notEqual(
+      state.component,
+      previousComponent,
+      'The dashboard still mounts after a context refresh while opening',
+    );
+    await key('\x1b');
+    await reopening;
+    assert.equal(typeof state.widget, 'function', 'A context refresh during opening still yields a usable dashboard');
+  }
 });
 
 test('closing the workspace restores its widget and leaves fullscreen mouse ownership with Pi', async (t) => {
@@ -1052,6 +1091,14 @@ test('foreground workspace pages history while preserving the native editor in r
     assert.doesNotMatch(component.render(80).join('\n'), /root-hash|child-hash/u);
     const message = 'First draft line\nSecond draft line TAIL_VISIBLE_Ω';
     component.handleInput(`\x1b[200~${message}\x1b[201~`);
+    if (tuiMode === 'fullscreen') {
+      component.handleMouse({ type: 'wheel', wheelDelta: -8 });
+      const scrolled = component.render(80).join('\n');
+      assert.doesNotMatch(scrolled, /History 48/u);
+      assert.match(scrolled, /TAIL_VISIBLE_Ω/u);
+      component.handleMouse({ type: 'wheel', wheelDelta: 8 });
+      assert.match(component.render(80).join('\n'), /History 48/u);
+    }
     component.handleInput('\x1b[5~');
     const paged = component.render(80).join('\n');
     assert.match(paged, /History 40/u);

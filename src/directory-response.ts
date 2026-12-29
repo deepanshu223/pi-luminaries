@@ -1,21 +1,25 @@
 import { projectCompactAgentSummary, projectCompactDirectory, type CompactDirectoryAgent } from './agent-directory.ts';
 import { projectTranscriptInspection } from './command-center-projection.ts';
 import { sanitizePreparedDisplayText } from './display-sanitizer.ts';
+import { describeStartupFailure } from './health-policy.ts';
 import type { LuminariesDirectoryRequest } from './luminaries-tools.ts';
-import type { PiSessionHost } from './pi-session-host.ts';
+import type { PiTranscriptContext } from './pi-session-host.ts';
 import { LUMINARIES_IDENTITY } from './product-identity.ts';
 import {
   buildBytePage,
+  cursorError,
   decodeProjectionCursor,
+  encodeTranscriptCursor,
+  fingerprintTranscriptProjection,
   PUBLIC_RESULT_BYTES,
   receiptWireBytes,
   type ProjectionCursorScope,
+  type TranscriptCursor,
 } from './public-pagination.ts';
 import { selectedManagedExtensionSpecifiers, type ManagedExtensionPolicy } from './root-configuration.ts';
 import {
   SchedulerStateError,
   directMailboxRecords,
-  isRecord,
   isStrictAncestor,
   mailboxRecordSeq,
   openCollaboratorCount,
@@ -42,7 +46,7 @@ export type DirectoryResponseFacts =
       diagnostics: readonly { source: string; values: readonly string[] }[];
       privatePaths: readonly string[];
     }
-  | { view: 'transcript'; history: Awaited<ReturnType<PiSessionHost['readContext']>> }
+  | { view: 'transcript'; history: PiTranscriptContext; cursorScope: string; cursor?: TranscriptCursor }
   | { view: 'coordination'; privatePaths: readonly string[] };
 
 function isTerminalControlStatus(status: DirectControlRecord['status']): boolean {
@@ -282,6 +286,17 @@ export function buildDirectoryResponse(options: {
     agentId === selected.agentId || isStrictAncestor(snapshot, selected.agentId, agentId);
   if (facts.view === 'diagnostics') {
     const records: Array<{ key: string; seq: number; value: Record<string, unknown> }> = [];
+    for (const agent of Object.values(snapshot.agents)) {
+      if (!agent.attention || !related(agent.agentId)) continue;
+      const { code, seq } = agent.attention;
+      const message = describeStartupFailure(code);
+      if (!message) continue;
+      records.push({
+        key: `${String(seq).padStart(16, '0')}:startup:${agent.agentId}`,
+        seq,
+        value: { kind: 'startup_failure', agentId: agent.agentId, code, message, durableSeq: seq },
+      });
+    }
     for (const event of peerMailboxRecords(snapshot))
       if (related(event.senderId) || related(event.recipientId)) {
         const seq = mailboxRecordSeq(event);
@@ -351,17 +366,7 @@ export function buildDirectoryResponse(options: {
     return { message: resultMessage, details };
   }
   if (facts.view === 'transcript') {
-    const history = facts.history;
-    const lastEntry = history.entries.at(-1);
-    const contextId = isRecord(lastEntry) && typeof lastEntry.id === 'string' ? lastEntry.id : 'empty';
-    const scope: ProjectionCursorScope = {
-      rootId: snapshot.root.rootId,
-      callerId: callerKey,
-      view,
-      filter: sha256(`${selected.agentId}:${selected.sessionId}:${contextId}`),
-      revision: snapshot.revision,
-    };
-    const afterKey = decodeProjectionCursor(input.cursor, scope);
+    const { history, cursorScope, cursor } = facts;
     const resultMessage = `${PRODUCT} transcript page for '${selected.agentId}' is ready.`;
     const rows = projectTranscriptInspection(history.messages, snapshot, selected.agentId).flatMap((row, index) => {
       const chunks = splitTextByBytes(row.text, Math.floor(MAX_RESULT_BYTES / 8));
@@ -374,12 +379,18 @@ export function buildDirectoryResponse(options: {
         },
       }));
     });
+    // Redaction can change independently of Pi. Refuse to continue if it changed chunk boundaries.
+    const projection = fingerprintTranscriptProjection(rows);
+    if (cursor && cursor.projection !== projection) throw cursorError();
     const details = buildBytePage({
       items: rows,
-      ...(afterKey ? { afterKey } : {}),
+      afterKey: cursor?.key,
       keyOf: (row) => row.key,
       requestedLimit: input.limit ?? 24,
-      scope,
+      scope: {
+        view: facts.view,
+        encodeCursor: (key) => encodeTranscriptCursor(cursorScope, { key, boundary: history.boundary, projection }),
+      },
       buildDetails: (items, nextCursor, remaining) => ({
         action: input.action,
         view,

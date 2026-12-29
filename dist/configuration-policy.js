@@ -1,6 +1,7 @@
 import { capabilityAllows } from "./capability-policy.js";
 import { SchedulerStateError, absolutePath, agentRuntimeState, humanFacingText, id, isStrictAncestor, nextSequence, text, } from "./scheduler-state.js";
-function assertAuthority(state, targetId, principal) {
+import { assertConfirmedConfigurationGranted } from "./thinking-policy.js";
+export function assertConfigurationAuthority(state, targetId, principal) {
     if (principal.kind === 'operator')
         return;
     if (principal.agentId === targetId || !isStrictAncestor(state, principal.agentId, targetId))
@@ -38,9 +39,13 @@ function normalizedInput(input) {
         value: text(input.value, 'configuration value', 256),
         ...(input.provider === undefined ? {} : { provider: text(input.provider, 'provider', 128) }),
         ...(input.thinking === undefined ? {} : { thinking: text(input.thinking, 'thinking', 32) }),
+        ...(input.expectedModel === undefined ? {} : { expectedModel: input.expectedModel }),
     };
 }
 function validateChoice(agent, input) {
+    if (input.expectedModel &&
+        (agent.provider !== input.expectedModel.provider || agent.model !== input.expectedModel.model))
+        throw new SchedulerStateError('configuration_stale', 'The model changed. Choose a thinking level for the current model.');
     if (input.kind === 'extensions') {
         const allowed = agent.capabilities.extensions;
         const denied = allowed && input.extensions?.find((path) => !allowed.includes(path));
@@ -79,7 +84,7 @@ function sameValue(agent, input) {
 }
 export function validateOfflineConfigurationState(state, raw, principal) {
     const input = normalizedInput(raw);
-    assertAuthority(state, input.targetId, principal);
+    assertConfigurationAuthority(state, input.targetId, principal);
     const agent = state.agents[input.targetId];
     if (!agent || agent.lifecycle !== 'open')
         throw new SchedulerStateError('agent_unavailable', `Agent '${input.targetId}' is unavailable`);
@@ -97,7 +102,7 @@ export function applyOfflineConfigurationState(state, raw, principal) {
         agent.launch.extensions = [...(input.extensions ?? [])];
         agent.launch.extensionSources = [...(input.extensionSources ?? [])];
         if (agent.attention?.kind === 'needs_attention' &&
-            (agent.attention.code === 'runtime_start_failed' || agent.attention.code === 'runtime_recovery_required'))
+            (agent.attention.code.startsWith('runtime_start_') || agent.attention.code === 'runtime_recovery_required'))
             delete agent.attention;
     }
     else if (input.kind === 'model') {
@@ -112,7 +117,7 @@ export function applyOfflineConfigurationState(state, raw, principal) {
 }
 export function beginLiveConfigurationState(state, raw, principal) {
     const input = normalizedInput(raw);
-    assertAuthority(state, input.targetId, principal);
+    assertConfigurationAuthority(state, input.targetId, principal);
     const agent = state.agents[input.targetId];
     if (!agent || agent.lifecycle !== 'open' || !agent.runtimeOwner || agent.runtimePhase !== 'ready')
         throw new SchedulerStateError('runtime_unavailable', `Agent '${input.targetId}' has no ready runtime`);
@@ -152,27 +157,29 @@ export function beginLiveConfigurationState(state, raw, principal) {
     agent.pendingConfiguration = change;
     return { changed: true, value: change };
 }
-export function finishLiveConfigurationState(state, targetIdInput, changeIdInput, outcome) {
+export function finishLiveConfigurationState(state, targetIdInput, changeIdInput, outcome, confirmed) {
     const targetId = id(targetIdInput, 'targetId');
     const changeId = id(changeIdInput, 'changeId');
     const agent = state.agents[targetId];
     const change = agent?.pendingConfiguration;
     if (!agent || !change || change.changeId !== changeId)
         throw new SchedulerStateError('configuration_stale', `Configuration '${changeId}' is not current`);
+    if (outcome === 'applied' && change.kind !== 'extensions') {
+        if (!confirmed || agent.runtimeOwner !== change.runtimeOwner || agent.runtimePhase !== 'ready')
+            throw new SchedulerStateError('configuration_stale', `Configuration '${changeId}' lacks a current Pi confirmation`);
+        assertConfirmedConfigurationGranted(confirmed, agent.capabilities);
+    }
     const seq = nextSequence(state);
     if (outcome === 'applied') {
         if (change.kind === 'extensions') {
             agent.launch.extensions = [...(change.extensions ?? [])];
             agent.launch.extensionSources = [...(change.extensionSources ?? [])];
         }
-        else if (change.kind === 'model') {
-            agent.provider = change.provider;
-            agent.model = change.value;
-            if (change.thinking)
-                agent.thinking = change.thinking;
+        else if (confirmed) {
+            agent.provider = confirmed.provider;
+            agent.model = confirmed.model;
+            agent.thinking = confirmed.thinking;
         }
-        else
-            agent.thinking = change.value;
         delete agent.pendingConfiguration;
     }
     else if (outcome === 'refused')

@@ -71,6 +71,8 @@ export interface LuminariesCommandCenterAgent {
   runtimeResident: boolean;
   model?: string;
   thinking?: string;
+  thinkingGrant?: readonly string[];
+  modelGrant?: readonly string[];
   selectedExtensions: readonly string[];
   alwaysExtensions: readonly string[];
   extensionChangePending: boolean;
@@ -790,6 +792,8 @@ function projectAgent(
     runtimeResident: !closed && (agent.parentId === null || agent.runtimeOwner !== undefined),
     ...(agent.model ? { model: agent.provider ? `${agent.provider}/${agent.model}` : agent.model } : {}),
     ...(agent.thinking ? { thinking: agent.thinking } : {}),
+    ...(agent.capabilities.thinking ? { thinkingGrant: agent.capabilities.thinking } : {}),
+    ...(agent.capabilities.models ? { modelGrant: agent.capabilities.models } : {}),
     selectedExtensions: extensionPolicy
       ? selectedManagedExtensionSpecifiers(extensionPolicy, agent.launch.extensions, agent.launch.extensionSources)
       : [],

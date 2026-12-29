@@ -1,3 +1,5 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { PiTranscriptBoundary } from './pi-session-host.ts';
 import { SchedulerStateError, exactKeys, isRecord, sha256 } from './scheduler-state.ts';
 import { LUMINARIES_IDENTITY } from './product-identity.ts';
 
@@ -34,7 +36,7 @@ interface ProjectionCursor extends ProjectionCursorScope {
   key: string;
 }
 
-function cursorError(): SchedulerStateError {
+export function cursorError(): SchedulerStateError {
   return new SchedulerStateError(
     'cursor_invalid',
     `This ${LUMINARIES_IDENTITY.label} page cursor is invalid or stale. Request a fresh page without the cursor.`,
@@ -44,33 +46,12 @@ function cursorError(): SchedulerStateError {
 export function encodeProjectionCursor(scope: ProjectionCursorScope, key: string): string {
   const payload: ProjectionCursor = { v: 1, ...scope, key };
   const body = JSON.stringify(payload);
-  return Buffer.from(`${body}.${sha256(body).slice(0, 32)}`).toString('base64url');
+  return encodeCursor(body, sha256(body).slice(0, 32));
 }
 
 export function decodeProjectionCursor(value: string | undefined, expected: ProjectionCursorScope): string | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== 'string' || value.length < 1 || value.length > 4096) throw cursorError();
-  let decoded: string;
-  try {
-    const bytes = Buffer.from(value, 'base64url');
-    if (bytes.length < 1 || bytes.toString('base64url') !== value) throw cursorError();
-    decoded = bytes.toString('utf8');
-  } catch (error) {
-    if (error instanceof SchedulerStateError) throw error;
-    throw cursorError();
-  }
-  const separator = decoded.lastIndexOf('.');
-  if (separator < 1 || separator === decoded.length - 1) throw cursorError();
-  const body = decoded.slice(0, separator);
-  const checksum = decoded.slice(separator + 1);
-  if (sha256(body).slice(0, 32) !== checksum) throw cursorError();
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    throw cursorError();
-  }
-  if (!isRecord(parsed)) throw cursorError();
+  const parsed = decodeCursor(value, (body, checksum) => sha256(body).slice(0, 32) === checksum);
   try {
     exactKeys(parsed, ['v', 'rootId', 'callerId', 'view', 'filter', 'revision', 'key'], 'projection cursor');
   } catch {
@@ -90,12 +71,88 @@ export function decodeProjectionCursor(value: string | undefined, expected: Proj
   return parsed.key;
 }
 
+// A checksum is enough for a live projection. A transcript cursor chooses how much history to read,
+// so its boundaries and position must come from this owner.
+const transcriptCursorSecret = randomBytes(32);
+
+export interface TranscriptCursor {
+  key: string;
+  boundary: PiTranscriptBoundary;
+  projection: string;
+}
+
+function transcriptTag(scope: string, body: string): Buffer {
+  return createHmac('sha256', transcriptCursorSecret)
+    .update('cursor\n')
+    .update(scope)
+    .update('\n')
+    .update(body)
+    .digest();
+}
+
+export function fingerprintTranscriptProjection(rows: Iterable<unknown>): string {
+  const hash = createHmac('sha256', transcriptCursorSecret).update('projection\n');
+  for (const row of rows) hash.update(JSON.stringify(row)).update('\n');
+  return hash.digest('hex');
+}
+
+export function encodeTranscriptCursor(scope: string, cursor: TranscriptCursor): string {
+  const body = JSON.stringify(cursor);
+  return encodeCursor(body, transcriptTag(scope, body).toString('hex'));
+}
+
+export function decodeTranscriptCursor(value: string | undefined, scope: string): TranscriptCursor | undefined {
+  if (value === undefined) return undefined;
+  const parsed = decodeCursor(value, (body, signature) => {
+    const tag = transcriptTag(scope, body);
+    const received = Buffer.from(signature, 'hex');
+    return received.toString('hex') === signature && received.length === tag.length && timingSafeEqual(received, tag);
+  });
+  const { key, boundary, projection } = parsed;
+  if (typeof key !== 'string' || !key || !isRecord(boundary) || typeof projection !== 'string') throw cursorError();
+  const { entryCount, messageCount, digest } = boundary;
+  if (
+    typeof entryCount !== 'number' ||
+    !Number.isSafeInteger(entryCount) ||
+    entryCount < 1 ||
+    typeof messageCount !== 'number' ||
+    !Number.isSafeInteger(messageCount) ||
+    messageCount < 1 ||
+    typeof digest !== 'string'
+  )
+    throw cursorError();
+  return { key, boundary: { entryCount, messageCount, digest }, projection };
+}
+
+function encodeCursor(body: string, signature: string): string {
+  return Buffer.from(`${body}.${signature}`).toString('base64url');
+}
+
+function decodeCursor(value: string, verify: (body: string, signature: string) => boolean): Record<string, unknown> {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 4096) throw cursorError();
+  const bytes = Buffer.from(value, 'base64url');
+  if (bytes.toString('base64url') !== value) throw cursorError();
+  const decoded = bytes.toString('utf8');
+  const separator = decoded.lastIndexOf('.');
+  if (separator < 1 || separator === decoded.length - 1) throw cursorError();
+  const body = decoded.slice(0, separator);
+  if (!verify(body, decoded.slice(separator + 1))) throw cursorError();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    throw cursorError();
+  }
+  if (!isRecord(parsed)) throw cursorError();
+  return parsed;
+}
+
 export function buildBytePage<T>(options: {
   items: readonly T[];
   afterKey?: string;
   keyOf: (item: T) => string;
   requestedLimit: number;
-  scope: ProjectionCursorScope;
+  scope: ProjectionCursorScope | { view: 'transcript'; encodeCursor: (key: string) => string };
   buildDetails: (items: readonly T[], nextCursor: string | undefined, remaining: number) => Record<string, unknown>;
   measureDetails: (details: Readonly<Record<string, unknown>>) => number;
 }): Record<string, unknown> {
@@ -110,10 +167,12 @@ export function buildBytePage<T>(options: {
   for (let count = maxCount; count >= 0; count--) {
     const pageItems = options.items.slice(start, start + count);
     const remaining = Math.max(0, options.items.length - start - count);
-    const nextCursor =
-      remaining && count > 0
-        ? encodeProjectionCursor(options.scope, options.keyOf(options.items[start + count - 1]))
-        : undefined;
+    let nextCursor: string | undefined;
+    if (remaining > 0 && count > 0) {
+      const key = options.keyOf(options.items[start + count - 1]);
+      nextCursor =
+        'encodeCursor' in options.scope ? options.scope.encodeCursor(key) : encodeProjectionCursor(options.scope, key);
+    }
     const details = options.buildDetails(pageItems, nextCursor, remaining);
     const measuredBytes = options.measureDetails(details);
     if (measuredBytes <= PUBLIC_RESULT_BYTES || count === 0) {

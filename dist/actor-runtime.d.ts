@@ -2,6 +2,8 @@ import type { ChildProcess } from 'node:child_process';
 import { type CancelledExtensionUiRequest, type PiInvocation, type PiRpcLimits } from './pi-rpc.ts';
 import type { DeliveryPort, PiDeliveryAttempt, PiInterruptAttempt, PiTurnSettlement } from './peer-delivery.ts';
 import { SchedulerStore, type PeerDispatchPlan } from './scheduler-store.ts';
+import { type ThinkingLevel } from './capability-policy.ts';
+import { confirmPiConfiguration, type ConfirmedPiConfiguration } from './thinking-policy.ts';
 export interface DurablePiActorOptions {
     store: SchedulerStore;
     agentId: string;
@@ -22,6 +24,7 @@ export declare class DurablePiActor implements DeliveryPort {
     readonly sessionFile: string;
     readonly runtimeOwner: string;
     private readonly rpc;
+    private readonly session;
     private readonly timeoutMs;
     private readonly boundaries;
     private readonly activeToolEvents;
@@ -57,6 +60,8 @@ export declare class DurablePiActor implements DeliveryPort {
     };
     setModel(provider: string, modelId: string): Promise<void>;
     setThinking(level: string): Promise<void>;
+    availableThinkingLevels(): Promise<readonly ThinkingLevel[]>;
+    confirmConfiguration(expected: Parameters<typeof confirmPiConfiguration>[3]): Promise<ConfirmedPiConfiguration>;
     requireRecovery(): void;
     deliver(plan: PeerDispatchPlan): PiDeliveryAttempt;
     interrupt(inputId: string): PiInterruptAttempt;

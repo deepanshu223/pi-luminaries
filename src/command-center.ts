@@ -15,6 +15,7 @@ import type { LuminariesConversationReset, LuminariesConversationUpdate } from '
 import type { LuminariesToolDefinition, LuminariesToolName, LuminariesToolResult } from './luminaries-tools.ts';
 import { messageGroupReceipt } from './luminaries-tools.ts';
 import type { ModelDescriptor } from './spawn-configuration.ts';
+import { supportedThinking } from './thinking-policy.ts';
 import type { ManagedExtensionSource } from './root-configuration.ts';
 import { HOST_TERMINAL_WIDTH, type LuminariesTerminalWidth } from './terminal-width.ts';
 import { LUMINARIES_IDENTITY } from './product-identity.ts';
@@ -29,6 +30,15 @@ const MOTION_FRAME_COUNT = 4;
 const MOTION_INTERVAL_MS = 350;
 const ENABLE_MOUSE_TRACKING = '\x1b[?1000h\x1b[?1006h';
 const DISABLE_MOUSE_TRACKING = '\x1b[?1006l\x1b[?1000l';
+
+function thinkingOptions(
+  manager: LuminariesCommandCenterHost,
+  model: string | undefined,
+  grants: readonly string[] = manager.operatorThinkingLevels(),
+): string[] {
+  const selected = manager.operatorModels().find((item) => `${item.provider}/${item.id}` === model);
+  return selected ? supportedThinking(selected).filter((level) => grants.includes(level)) : [];
+}
 
 type WorkspaceMouse = {
   setEnabled(enabled: boolean, passWheelToFocus?: boolean): void;
@@ -67,7 +77,7 @@ function installWorkspaceMouse(tui: TUI, component: LuminariesCommandCenterCompo
   let enabled = false;
   let passWheelToFocus = false;
   let disposed = false;
-  // Fullscreen Pi owns mouse reporting and defers wheel input to its focused overlay.
+  // Pi owns mouse reporting in fullscreen. Keep raw input for regular mode and older Pi.
   const controlsTerminalMouse = tui.mode !== 'fullscreen';
   const removeInputListener = tui.addInputListener((data) => {
     if (!enabled) return undefined;
@@ -282,7 +292,8 @@ export class LuminariesCommandCenterController {
   }
 
   attach(context: LuminariesUiContext, manager: LuminariesCommandCenterHost): void {
-    if (this.context?.ui === context.ui && this.manager === manager) {
+    // Pi shortcuts and tool calls can provide different UI wrappers for the same session.
+    if (this.manager === manager && context.mode === 'tui' && context.ui) {
       this.context = context;
       return;
     }
@@ -338,7 +349,7 @@ export class LuminariesCommandCenterController {
         }),
     ])
       .then(([pi, closedHistory]) => {
-        if (!this.isCurrent(manager, generation) || this.context?.ui !== ui || !this.workspaceOpen) return undefined;
+        if (!this.isCurrent(manager, generation) || !this.workspaceOpen) return undefined;
         if (closedHistory) this.closedHistory = closedHistory;
         this.nativeUi = pi;
         this.projection = this.withClosedHistory(manager.commandCenterProjection());
@@ -626,6 +637,11 @@ export class LuminariesCommandCenterController {
             const content = [...titleLines, ...list.render(contentWidth).slice(0, availableRows), ...footerLines];
             return [...borderLines, ...content.map((line) => ` ${line}`), ...borderLines];
           },
+          handleMouse: (event) => {
+            if (event.type !== 'wheel' || !event.wheelDelta) return undefined;
+            scrollBy(event.wheelDelta < 0 ? -1 : 1);
+            return { handled: true };
+          },
           handleInput: (data: string) => {
             const direction = mouseWheelDirection(data);
             if (direction) scrollBy(direction);
@@ -828,7 +844,7 @@ export class LuminariesCommandCenterController {
       thinking =
         (await this.dialogSelect(manager, generation, `Thinking · current ${parentThinking}`, [
           `Use parent thinking · ${parentThinking}`,
-          ...manager.operatorThinkingLevels(),
+          ...thinkingOptions(manager, model.startsWith('Use parent model') ? root?.model : model),
         ])) ?? '';
       if (!thinking) return undefined;
       const advancedChoice = await this.dialogConfirm(
@@ -1392,15 +1408,21 @@ export class LuminariesCommandCenterController {
           persistent: true,
           text: `${agent.handle} is working. Model and thinking changes are available when it is Ready or Parked.`,
         };
+      const choices = changingModel
+        ? manager
+            .operatorModels()
+            .map((candidate) => `${candidate.provider}/${candidate.id}`)
+            .filter((key) => !agent.modelGrant || agent.modelGrant.includes(key))
+        : thinkingOptions(manager, agent.model, agent.thinkingGrant);
+      if (!choices.length)
+        return `No ${changingModel ? 'models' : 'thinking levels'} are available for ${agent.handle}.`;
       const value = await this.dialogSelect(
         manager,
         generation,
         changingModel
           ? `${agent.handle} model · current ${agent.model ?? 'Pi default'}`
           : `${agent.handle} thinking · current ${agent.thinking ?? 'Pi default'}`,
-        changingModel
-          ? manager.operatorModels().map((candidate) => `${candidate.provider}/${candidate.id}`)
-          : [...manager.operatorThinkingLevels()],
+        choices,
       );
       if (!value) return undefined;
       if (!this.isCurrent(manager, generation)) return undefined;
@@ -1423,6 +1445,8 @@ export class LuminariesCommandCenterController {
           persistent: true,
           text: `${agent.handle} is working. Model and thinking changes are available when it is Ready or Parked.`,
         };
+      if (result.details.status === 'saved')
+        return `${agent.handle} · ${changingModel ? 'model' : 'thinking'} ${value} saved for the next wake.`;
       if (result.details.status !== 'applied') {
         const reason = typeof result.details.error === 'string' ? ` ${result.details.error}` : '';
         return {

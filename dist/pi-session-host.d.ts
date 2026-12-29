@@ -12,10 +12,20 @@ export interface PiSessionHost {
         entries: readonly unknown[];
         messages: readonly unknown[];
     }>;
+    readTranscriptContext(sessionFile: string, cwd: string, expectedSessionId: string, boundary?: PiTranscriptBoundary): PiTranscriptContext | undefined;
     readMessages(sessionFile: string, cwd: string, expectedSessionId: string): Promise<readonly unknown[]>;
     inspectSession(sessionFile: string): Promise<PiSessionInfo>;
     listSessions(): Promise<readonly PiSessionChoice[]>;
     forkSession(input: ForkSessionInput): Promise<PiSessionInfo>;
+}
+export interface PiTranscriptBoundary {
+    entryCount: number;
+    messageCount: number;
+    digest: string;
+}
+export interface PiTranscriptContext {
+    messages: readonly unknown[];
+    boundary: PiTranscriptBoundary;
 }
 export interface PiSessionInfo {
     sessionId: string;

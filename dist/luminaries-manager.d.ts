@@ -232,7 +232,7 @@ export declare class LuminariesManager {
     operatorInterrupt(targetIdInput: string, operationId?: string): Promise<'interrupted' | 'already_finished'>;
     /** Callback used by the authenticated child bridge; caller identity is binding-derived. */
     handleBridgeTool(binding: Readonly<PeerBridgeBinding>, call: PeerBridgeToolCall, signal: AbortSignal): Promise<LuminariesReceipt>;
-    parentBeforeAgentStart(prompt: string): Promise<void>;
+    parentBeforeAgentStart(): Promise<void>;
     parentAgentStart(): Promise<void>;
     parentMessageStart(message: unknown): Promise<void>;
     parentMessageUpdate(event: unknown): void;
