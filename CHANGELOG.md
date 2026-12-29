@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.4 — 2026-12-30
+
+Pi Luminaries gives you persistent subagents that find and consult one another. [Pi package page](https://pi.dev/packages/pi-luminaries) · [npm](https://www.npmjs.com/package/pi-luminaries) · [GitHub](https://github.com/deepanshu223/pi-luminaries)
+
+- Start fresh experts on Pi versions that defer creating the session directory until the first write.
+- Keep reading a transcript across new messages and unrelated activity. Pages cover Pi's active context at the first read; if compaction or a branch change invalidates it, start a fresh read.
+- Show the thinking level Pi confirms. Reject unsupported explicit choices with available alternatives, and distinguish a parked expert's saved preferences from live settings.
+- Explain startup failures to the owner while keeping undispatched work queued.
+- Keep the dashboard open during background Root tools. Restore fullscreen wheel scrolling, preserve drafts, and keep readers near their place when a conversation reflows.
+- Clarify how to return to a constellation, edit queues safely, and investigate uncertain delivery.
+
+For extension authors: check the receipt before treating settings as live. A spawn still starting can return `savedConfiguration`. A parked model or thinking change returns `status: "saved"` and `savedConfiguration`. Use `effectiveConfiguration` for settings confirmed by Pi.
+
+After updating, exit the owning Pi process and resume the same session to load the new runtime.
+
 ## 0.1.3 — 2026-10-11
 
 - Keep messages and follow-ups deliverable when a busy expert finishes, is interrupted, or changes extensions. Recover queued input without delivering it twice.
