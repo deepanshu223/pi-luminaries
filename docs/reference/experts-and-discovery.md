@@ -20,7 +20,7 @@ Adoption creates a new identity. A later adoption of a standalone continuation d
 | Role and focus               | Describe its contribution and current line of work.               |
 | Expertise                    | Make investigated topics discoverable.                            |
 | Published references         | Point to useful artifacts others can read.                        |
-| Model and thinking           | Show the configuration being used for the conversation.           |
+| Model and thinking           | Show live settings or saved choices while parked.                 |
 | Activity and attention       | Show current work and matters requiring intervention.             |
 
 Names and descriptive roles do not select a model or a predefined prompt. An expert can update its own role, focus, expertise, and published references. Its owner or the human can also change its name, assignment, and scope.
@@ -39,12 +39,12 @@ The directory lists participants in the same constellation. Dashboard search mat
 | Capabilities, coordination, diagnostics, and transcript | Available to the participant itself, its owning ancestors, and the human.         |
 | Closed participant detail                               | Subject to retained ownership; the human can inspect closed and archived history. |
 
-A peer can ask an expert a question without reading its private transcript. An owner inspecting history reads the Pi conversation available through the transcript view; directory listings do not contain the whole investigation.
+A peer can ask an expert a question without reading its private transcript. The directory's transcript view reads Pi's active context on the current branch. After compaction, it may contain a summary where Pi's saved session retains the original entries. It does not browse original entries outside the active context or other branches.
 
 ## Paging and changing state
 
-List, card, capabilities, coordination, diagnostics, and transcript results can return a continuation cursor. Continue using the same action, view, and target until the requested information has been read. Summary inspection is not paged.
+List, card, capabilities, coordination, diagnostics, and transcript results can return a `nextCursor`. Continue using the same action, view, and target. Summary inspection is not paged.
 
-If a cursor is stale, restart that inspection without the cursor. A list or card is an observation of the directory at read time: a participant may close or change before the next operation. On an unavailable target, refresh the relevant directory state before deciding whether to resume it, choose another expert, or stop.
+A transcript continuation reads the active context as of the first page, including the next part of any split message. Appends, including the tool result from your own read, and unrelated activity do not invalidate it or add new content to that read. Each page still requires current permission. If a branch change invalidates the continuation, restart without the cursor to read the current context. A list or card can also become stale; refresh relevant directory state before acting on an unavailable target.
 
 See [Ownership and permissions](ownership-and-permissions.md) for control authority and [Lifecycle and recovery](lifecycle-and-recovery.md) for retained history.

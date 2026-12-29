@@ -8,7 +8,7 @@ A request associates a question with its eventual answer. A watch waits for perm
 
 An open participant can request an answer from another open participant in the same constellation. The request uses ordinary or follow-up delivery and returns a correlation identifying that request.
 
-The recipient answers with `reply`, using the incoming correlation. The correlation determines the destination; a reply does not also take a recipient. The answer must be sent before the recipient finishes if its work is ready to return. Writing a file or ending its own turn is not a correlated answer.
+The recipient answers with `reply`, using the incoming correlation. The correlation determines the destination; a reply does not also take a recipient. The requester cannot reply to its own request. If the recipient's work is ready to return, it sends the answer before finishing; a file or final response in its own session does not resolve the request.
 
 A request already establishes the wait/yield behavior while its correlation is open. It does not need an immediate second await call. Eligible replies and incoming messages wake the requester through normal delivery.
 

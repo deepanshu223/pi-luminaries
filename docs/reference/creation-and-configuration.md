@@ -33,6 +33,8 @@ Custom controls startup context, not filesystem isolation. Separate experts may 
 
 Omitted model, thinking, and working directory normally inherit from the parent. Explicit models use `provider/model` and must be available in the owning Pi session. Providers and credentials are supplied by Pi.
 
+If the chosen model cannot use an explicit thinking level, creation or reconfiguration is refused before any change and reports the supported levels within the expert's grants. Pi can adjust inherited or saved thinking on startup or wake. Luminaries checks the resulting model and level against the expert's grants before delivering work.
+
 Launch options can select approved extensions, skills, prompt templates, themes, and a permitted working directory. Additional extensions load according to the constellation's [extension policy](../configuration.md#additional-pi-extensions) and the expert's selection.
 
 ## Changing an existing expert
@@ -45,6 +47,8 @@ Launch options can select approved extensions, skills, prompt templates, themes,
 
 These changes retain the expert's identity, lineage, and Pi conversation. Selection changes replace the complete optional extension set; an empty set removes optional sources while `always` sources remain.
 
+A live model or thinking change reports what Pi confirms, including any thinking adjustment after switching models. A parked change saves a choice for the next wake.
+
 Starting context, startup resources, and working directory are launch choices rather than general live-edit controls. To begin a separate conversation with different initial context, create another luminary.
 
-Changes can be refused for authority, unavailable configuration, busy state, or conflicting pending operations. Inspect the outcome before retrying; an uncertain applied state requires [recovery](lifecycle-and-recovery.md#failure-and-recovery), not an assumption that nothing changed.
+Changes can be refused for authority, unavailable configuration, busy state, or conflicting pending operations. If Pi does not confirm a live change, inspect [recovery state](lifecycle-and-recovery.md#failure-and-recovery) before retrying; the change may already have taken effect.

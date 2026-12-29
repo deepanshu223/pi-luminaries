@@ -16,7 +16,7 @@ Start in `/luminaries`. Select the affected expert, press `i` to read its full c
 
 ## Continue after uncertain delivery
 
-After a crash or interrupted connection, **Delivery outcome is uncertain** means Pi Luminaries could not confirm how far an earlier operation got. Check the conversation and any affected files before deciding what should happen next.
+After a crash, interrupted connection, or native Pi queue edit, **Delivery outcome is uncertain** means Pi Luminaries could not confirm how far an earlier operation got. Check the conversation and any affected files before giving new direction or retrying work.
 
 When the expert's actions offer **Continue with a message**, use it to give new direction. For example:
 
@@ -42,7 +42,9 @@ A missing optional source that no expert selected can remain unavailable without
 
 ## Resolve a launch or provider error
 
-Read the actual error in the conversation. Expired credentials, provider limits, an unavailable model, and a missing working directory need different corrections. Experts use Pi's provider configuration; fix the reported source of failure, then send an ordinary message asking the expert to continue. Review any work completed before the failure first.
+Read the expert's **Needs you** details and recent conversation. If Pi fails to start, the expert's owner can see the stage and a brief reason, such as Pi exiting before it was ready or failing to answer its initial state request. Work accepted before dispatch remains available. Fix the reported cause and follow the continuation instructions rather than sending the same work again.
+
+For errors during work, check the conversation and any affected files before asking the expert to continue. Expired credentials, provider limits, an unavailable model, and a missing working directory need different corrections.
 
 If a model works in a newly started Pi session but is unavailable to the existing Root, check that both use the same Pi profile and model selection. Exit and resume the owning session to load changed configuration. For a different model, ask Root to change the expert's model or use its **Change model** action when available. See [Models and thinking](../configuration.md#models-and-thinking).
 

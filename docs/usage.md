@@ -43,7 +43,7 @@ Open its conversation and send a message, or ask Root to consult it. For steerin
 
 In either TUI mode, `Page Up` and `Page Down` scroll the conversation without changing your draft. `Ctrl+Page Up` and `Ctrl+Page Down` navigate within the editor. These are Pi's default keybindings.
 
-An expert shows **Compacting** while Pi summarizes its conversation to make room for continued work, then returns to its normal activity status.
+An expert shows **Compacting** while Pi summarizes its conversation to make room for continued work, then returns to its normal activity status. An agent's transcript inspection reads Pi's active context, which may summarize earlier turns. See [Directory and history access](reference/experts-and-discovery.md#directory-and-history-access).
 
 Incoming messages have a distinct sender heading and a compact preview. Pi's expand/collapse shortcut (`Ctrl+O` by default) reveals the complete message alongside expanded tool output.
 
@@ -63,7 +63,7 @@ Use an ordinary message for most conversation. For example, “Also consider edi
 | Share information without asking for work      | Ask Pi to send a notification | Records the information without starting a model turn.                                                          |
 | Ask another expert for an answer you depend on | Ask Pi to make a request      | Associates the answer with the request so the requester can continue when it arrives.                           |
 
-During a turn, new direction reaches the expert between model calls, after current tool work finishes. This is the safe model boundary.
+During a turn, new direction reaches the expert between model calls, after current tool work finishes. This is the safe model boundary. Pi's steering mode determines how many queued steers enter at that boundary; it cannot make a foreground tool finish sooner. See [Messages and controls](reference/messages-and-controls.md#choosing-a-mode) for steering modes and the risks of editing Pi's native queue.
 
 In an expert's conversation, use Pi's follow-up keybinding to queue your draft: `Alt+Enter` by default, or `Ctrl+Q` on Windows and WSL. To interrupt, use `Ctrl+C` with an empty editor. `Esc` returns from the Luminaries view; outside it, Pi's normal conversation controls apply.
 
@@ -85,11 +85,11 @@ Ask an expert to update its focus, expertise, or useful output references as its
 
 Ask Root to change the selected expert's model or thinking level, or choose **Change model** or **Change thinking** from that expert's actions when it is **Ready** or **Parked**.
 
-You continue with the same expert and conversation. Available models and provider access come from Pi. See [Models and thinking](configuration.md#models-and-thinking).
+You continue with the same expert and conversation. Available models and provider access come from Pi. For a Ready expert, Pi confirms the effective level, including any adjustment after a model change. For a Parked expert, the change is saved and checked when it wakes. An explicit unsupported level is refused with the supported choices within the expert's permissions. See [Creation and configuration](reference/creation-and-configuration.md#changing-an-existing-expert).
 
 ## Return to a constellation
 
-Resume the saved Pi session that owns it. The experts keep their identities and histories.
+In the project, run `pi --resume` and select the saved Pi session that owns the constellation, then open `/luminaries`. Starting a new Pi session in the same project starts a separate Root. The original experts keep their identities and histories.
 
 - **Parked:** after about five idle minutes, an expert releases its process to free memory. An ordinary message wakes the same Pi session.
 - **Closed:** its conversation remains available, but it needs an explicit **Resume** action before receiving new work.

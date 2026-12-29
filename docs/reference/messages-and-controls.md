@@ -33,6 +33,10 @@ The owner serializes delivery to each participant. Different experts can work co
 
 If a follow-up is refused because the turn has already finished, ordinary input is the appropriate way to start new work. A textual request to “stop” is still a message; use interrupt when the operation must request cancellation of the current turn.
 
+Pi's `steeringMode` controls input already in its steering queue: `one-at-a-time` takes one queued steer at a safe model boundary, and `all` takes all queued steers at that boundary. Neither mode interrupts a foreground tool or makes that boundary arrive sooner. A follow-up still waits for the next turn.
+
+Restoring the queue for editing in Root's ordinary Pi editor (`Alt+Up` by default, `Alt+Q` on Windows and WSL) can clear queued expert messages while returning only ordinary user text to the editor. This can happen in either steering mode. A missing message does not tell you whether the model saw it. Inspect the conversation and [recovery state](lifecycle-and-recovery.md#failure-and-recovery) before sending replacement input.
+
 Interrupt does not undo completed tool effects. Unread ordinary messages and follow-ups can start another turn immediately afterward. Interrupting Root affects Root's turn, not the independently running experts. Closing a subtree and human park-all controls have their own [lifecycle behavior](lifecycle-and-recovery.md).
 
 ## Several recipients
